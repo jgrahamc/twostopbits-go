@@ -150,7 +150,8 @@ Added:
 
 - The tags page has a graph of the tags that are used together. A line's
   thickness is the number of stories with both tags.
-- Badges on user pages are in a trophy case instead of a column.
+- Badges on user pages are in a trophy case instead of a column, and there is one
+  for 586 karma.
 
 Left out:
 

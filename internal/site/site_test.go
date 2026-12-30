@@ -1074,4 +1074,9 @@ func TestTrophies(t *testing.T) {
 	x.contains(page, "/Z80.png")
 	x.contains(page, "/286.png")
 	x.lacks(page, "/386.png")
+	for _, b := range badges {
+		if !staticExists(b.name + ".png") {
+			t.Errorf("badge %s has no image", b.name)
+		}
+	}
 }
