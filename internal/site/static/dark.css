@@ -1,0 +1,41 @@
+/* The default theme supplies the layout. Only colors are changed here, so
+   every color that default.css sets needs a counterpart in this file. */
+@import url("default.css");
+
+:root { color-scheme: dark; }
+
+body {
+    background-color: #000;
+    color: #aaa;
+}
+
+a:link    { color: #8f99d1; }
+a:visited { color: #828282; }
+
+.page-header, .page-footer { background-color: #272424; }
+.page-header a:link, .page-header a:visited,
+.page-footer a:link, .page-footer a:visited { color: #bbb; }
+.topsel a:link, .topsel a:visited { color: #fff; }
+.page-content { background-color: #121212; }
+
+.subtext a:link, .subtext a:visited,
+.comhead a:link, .comhead a:visited,
+.sitebit a:link, .sitebit a:visited { color: #828282; }
+.comhead { color: #828282; }
+
+.dead   { color: #666; }
+.sand   { background-color: #121212; }
+.noob   { color: #4fb54f; }
+.banned, .killed, .ignored { color: #e06c6c; }
+.editor { color: #7aa2f7; }
+
+input, textarea, select {
+    background-color: #1e1e1e;
+    color: #ccc;
+    border: 1px solid #555;
+}
+input[type=submit] { background-color: #333; cursor: pointer; }
+
+/* The submit page has its own styles for these, which come later. */
+div.tag-suggestions { background: #1e1e1e; border-color: #555; }
+div.tag-suggestion-item:hover, div.tag-suggestion-item.selected { background-color: #333; }

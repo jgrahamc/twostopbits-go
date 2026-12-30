@@ -1,0 +1,125 @@
+# Two Stop Bits
+
+The code of [Two Stop Bits](https://twostopbits.com/), a news site about retro
+computing. It is a Go port of the original, which was written in Arc and based
+on Hacker News' `news.arc` by way of Anarki.
+
+It builds into one executable that contains the static files and needs nothing
+else: no database, runtime or packages.
+
+    make run
+
+This needs Go 1.23 or later. It builds the site from source and starts it.
+Use `make run DATA=/path/to/www ADDR=127.0.0.1:8081` for another data directory
+or address, and `FLAGS=...` for other options. `make build` only builds
+`./twostopbits`, which has these options:
+
+| Option | Default | |
+|---|---|---|
+| `-data` | `www` | data directory, created if it doesn't exist |
+| `-addr` | `:8080` | address to listen on |
+| `-archive` | `true` | look up stories in the Internet Archive once a day |
+| `-enforce-oversubmit` | `false` | limit how fast new users can post |
+
+To build for a server from another machine:
+`CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o twostopbits .`
+
+## Setup
+
+- **Admins:** put their user names in `www/admins`, separated by spaces or
+  lines, and restart. Then create the accounts on the site.
+- **Password reset email:** put the sender's address, SMTP server (`host` or
+  `host:port`, using STARTTLS), user name and password in `www/app-email`, one
+  per line. Put quotes around values with special characters.
+- **Private site:** put `"user:password"` in `www/private-credentials`.
+- **HTTPS:** run it behind a proxy that sets `X-Forwarded-For` and
+  `X-Forwarded-Proto`. The proxy must be the only way to reach the site, since
+  these headers are trusted.
+
+## Moving from the Arc version
+
+The data files are the same, so there is no conversion.
+
+1. Stop the Arc server and make a backup of its `www` directory.
+2. Start this version with `-data` set to that directory.
+
+To go back, stop this version and start the Arc one on the same directory. Only
+one of them can run at a time. The Arc server gave up root privileges for user
+2 (`setuid`) after opening its port; this one doesn't, so run it as a normal
+user that owns the data directory.
+
+## Where things are
+
+| | |
+|---|---|
+| `main.go` | options, start and stop |
+| `internal/site/ops.go` | **start here**: every path, who may use it, and its handler |
+| `internal/site/site.go` | settings, loading, users and permissions |
+| `internal/site/rank.go`, `vote.go`, `post.go`, `moderate.go` | the rules |
+| `internal/site/background.go` | periodic jobs, and the list of merged tags |
+| `internal/site/server.go` | requests, tokens against forgery, abuse limits |
+| `internal/site/account.go` | login, sign-up, passwords |
+| `internal/site/layout.go`, `display.go`, `html.go` | how pages and items look |
+| `internal/site/lists.go`, `items.go`, `userpages.go`, `adminpages.go`, `feeds.go` | handlers |
+| `internal/site/static` | images, styles and scripts |
+| `internal/markup` | markdown, escaping, URLs |
+| `internal/store` | data types and files |
+| `internal/sexp` | the file format |
+
+Everything is held in memory and written to files as it changes. One lock
+protects all of it. Handlers run with the lock held and must not do anything
+slow, such as using the network.
+
+Text is escaped when it is stored, not when it is shown (as in the original,
+and so in the existing data). Anything else that comes from a request has to go
+through `markup.Escape` before it is written to a page.
+
+## Tests
+
+    make test
+
+The files in `internal/markup/testdata` hold results of the original Arc
+functions, to make sure text is still treated the same.
+
+## Differences from the Arc version
+
+Fixed:
+
+- The downvote arrow sent an upvote.
+- Saving a profile reset the theme to the default.
+- The dark theme had no layout, because it imported a file that didn't exist.
+- The `topcolor` setting had no effect. The old default, `b4b4b4`, still means
+  that no color was chosen, and an empty field goes back to the theme's.
+- In Safari, the numbers in lists of comments were on top of the vote arrows.
+- Flags were lost on restart, unless something else changed the item.
+- The `comment-kill` list was emptied on restart.
+- Dead stories showed up in the feeds of their authors.
+- The RSS feed used the `slash:` prefix without declaring it.
+- After voting on a tag, year, site or search page, you ended up on an empty
+  one.
+- Search, tag, year and site pages wrote their input to the page unescaped, and
+  `whence` could redirect to other sites.
+- Vote links contained the login cookie, which also ended up in the logs.
+
+Changed:
+
+- Links and forms have fixed addresses instead of random `fnid`s, so they don't
+  expire or use memory, and "More" links can be bookmarked.
+- All items and users are loaded at the start, not just the newest 15,000 items
+  and the users seen since. Older items therefore appear in lists again.
+- Pages aren't cached.
+- The front page is ranked again after each vote and every 30 seconds, instead
+  of one story at a time.
+- Users can't post a comment that is only white space.
+- Unknown items, users and pages give status 404 instead of 200.
+- Request logs have a simpler format, and there is no `diag` log.
+
+Left out:
+
+- The Arc prompt and the app editor, which ran code from the browser.
+- What the site didn't use: creating polls (existing ones work), blogs, events.
+
+## License
+
+The original `news.arc` is copyright Paul Graham and Robert Morris, under the
+Artistic License 2.0: see `copyright`. See `LICENSE` for the rest.
