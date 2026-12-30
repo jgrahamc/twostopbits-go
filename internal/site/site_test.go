@@ -1063,3 +1063,15 @@ func TestTagGraph(t *testing.T) {
 		t.Errorf("graph of two tags is %v", g)
 	}
 }
+
+func TestTrophies(t *testing.T) {
+	x := newTester(t, nil)
+	x.signup("alice")
+	x.lacks(x.visitor().get("user?id=alice"), "trophies")
+	x.site.profiles["alice"].Karma = 286
+	page := x.visitor().get("user?id=alice")
+	x.contains(page, "Trophy Case")
+	x.contains(page, "/Z80.png")
+	x.contains(page, "/286.png")
+	x.lacks(page, "/386.png")
+}

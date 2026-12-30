@@ -2,6 +2,7 @@ package site
 
 import (
 	"cmp"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -35,12 +36,25 @@ func (r *request) userPage(subject, msg string) {
 			r.w(" ", underlink("comments", "threads?id="+subject))
 		}
 		r.w(" ", underlink("rss", "follow?subject="+subject), "<p></p>")
-		for _, b := range badges {
-			if r.profile(subject).Karma >= b.karma {
-				r.w(fmt.Sprintf(`<img title="Karma above %d" src="/%s.png"><p/>`, b.karma, b.name))
-			}
-		}
+		r.trophies(r.profile(subject).Karma)
 	})
+}
+
+//go:embed trophies.css
+var trophyStyle string
+
+// trophies shows the badges for an amount of karma in a trophy case.
+func (r *request) trophies(karma int) {
+	if karma < badges[0].karma {
+		return
+	}
+	r.w("<style>", trophyStyle, `</style><div class="trophies"><h2>Trophy Case</h2><ul>`)
+	for _, b := range badges {
+		if karma >= b.karma {
+			r.w(fmt.Sprintf(`<li><img title="Karma above %d" alt="%s" src="/%s.png"><span>%d karma</span></li>`, b.karma, b.name, b.name, b.karma))
+		}
+	}
+	r.w("</ul></div>")
 }
 
 func (r *request) userFields(subject string) []field {
