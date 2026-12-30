@@ -2,6 +2,7 @@
 # make start     the same without getting the latest code
 # make build     only build ./twostopbits
 # make test      run the tests
+# make apparmor  print an AppArmor profile for this directory (see README.md)
 #
 # Settings can be given on the command line:
 #
@@ -18,7 +19,7 @@ DATA  ?= www
 ADDR  ?= :8080
 FLAGS ?=
 
-.PHONY: run pull start build test clean
+.PHONY: run pull start build test apparmor clean
 
 # The second make is there to use the new Makefile if that has changed too.
 run: pull
@@ -40,6 +41,9 @@ build:
 test:
 	go vet ./...
 	go test ./...
+
+apparmor:
+	@sed -e 's|PROGRAM_PATH|$(realpath .)/twostopbits|' -e 's|DATA_PATH|$(realpath $(DATA))|' apparmor.profile
 
 clean:
 	rm -f twostopbits

@@ -46,6 +46,30 @@ To build for a server from another machine:
   address in `X-Forwarded-For`. Use an address such as `127.0.0.1:8080` to
   accept nothing else.
 
+## AppArmor
+
+On a system with AppArmor, such as Ubuntu or Debian, the kernel can stop the
+program from touching anything but its data, even if somebody finds a way to
+take control of it. This makes a profile for the program in this directory and
+the `DATA` in `local.mk`, and loads it in a mode that only reports:
+
+    make -s apparmor | sudo tee /etc/apparmor.d/twostopbits
+    sudo apparmor_parser -r -C /etc/apparmor.d/twostopbits
+
+Restart the site, since only programs that start afterwards are covered, and
+use it for a while. Anything the profile doesn't allow is in the kernel log:
+
+    sudo journalctl -k | grep 'apparmor=.*twostopbits'
+
+If there is nothing, enforce the profile. That needs no restart, and also
+happens whenever the machine starts:
+
+    sudo apparmor_parser -r /etc/apparmor.d/twostopbits
+
+Do this again if the program or the data moves. The site can read but not change
+`admins`, `private-credentials` and `app-email`. To stop using the profile, run
+`sudo apparmor_parser -R /etc/apparmor.d/twostopbits` and delete the file.
+
 ## Moving from the Arc version
 
 The data files are the same, so there is no conversion.
