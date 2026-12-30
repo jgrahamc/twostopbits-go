@@ -18,7 +18,7 @@ import (
 func main() {
 	addr := flag.String("addr", ":8080", "address to listen on")
 	data := flag.String("data", "www", "data directory")
-	archive := flag.Bool("archive", true, "look up stories in the Internet Archive once a day")
+	archive := flag.Bool("archive", true, "look for copies of stories in the Internet Archive")
 	oversubmit := flag.Bool("enforce-oversubmit", false, "limit how fast new users can post, for when spam is a problem")
 	flag.Parse()
 

@@ -11,6 +11,8 @@
 //	page/<id>                  one static page
 //	banned-ips, banned-sites, big-spamsites, lightweights,
 //	comment-kill, comment-ignore, scrubrules, ignore-log    moderation data
+//	archive-checked            when stories were last looked up in the Internet
+//	                           Archive (not used by the Arc version)
 //	logs/                      request and event logs
 package store
 

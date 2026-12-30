@@ -72,7 +72,7 @@ var badges = []struct {
 type Options struct {
 	// EnforceOversubmit limits how fast new users can post.
 	EnforceOversubmit bool
-	// Archive looks up stories in the Internet Archive once a day.
+	// Archive looks for copies of stories in the Internet Archive.
 	Archive bool
 }
 
@@ -110,12 +110,14 @@ type Site struct {
 	scrubRules    [][2]string     // replacements made in titles
 	ignoreLog     sexp.List
 
-	recentVotes map[string][]*store.Item // authors' items a user last downvoted
-	visitors    visitors
-	stats       stats
-	credentials string // user:password for a private site
-	http        *http.Client
-	sendMail    func(to, subject, body string) error
+	recentVotes    map[string][]*store.Item // authors' items a user last downvoted
+	visitors       visitors
+	stats          stats
+	credentials    string // user:password for a private site
+	http           *http.Client
+	archiveChecked map[int]int64 // when stories without a copy were last looked up
+	archivePause   time.Duration // between requests
+	sendMail       func(to, subject, body string) error
 }
 
 // New loads the site from its data directory.
@@ -125,7 +127,8 @@ func New(st *store.Store, opt Options) (*Site, error) {
 		votes: map[string]map[int]store.Vote{}, byURL: map[string]*store.Item{},
 		admins: map[string]bool{}, cookieOf: map[string]string{},
 		resets: map[string]reset{}, recentVotes: map[string][]*store.Item{},
-		http: &http.Client{Timeout: 15 * time.Second},
+		http:           &http.Client{Timeout: 15 * time.Second},
+		archiveChecked: map[int]int64{}, archivePause: time.Second,
 	}
 	s.sendMail = s.smtpMail
 	s.visitors.init()
@@ -147,6 +150,7 @@ func New(st *store.Store, opt Options) (*Site, error) {
 	load(func() (e error) { s.bannedSites, e = s.loadBans("banned-sites"); return })
 	load(func() (e error) { s.bigSpamSites, e = s.loadSet("big-spamsites"); return })
 	load(func() (e error) { s.lightweights, e = s.loadSet("lightweights"); return })
+	load(s.loadArchiveChecked)
 	load(func() (e error) { s.ignoreLog, e = st.LoadList("ignore-log"); return })
 	load(func() error {
 		l, e := st.LoadList("comment-kill")

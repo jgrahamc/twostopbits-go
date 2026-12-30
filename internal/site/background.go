@@ -1,10 +1,14 @@
 package site
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"log"
 	"math/rand/v2"
+	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -14,19 +18,14 @@ import (
 	"github.com/jgrahamc/twostopbits-go/internal/store"
 )
 
-// Run performs the periodic work of the site until ctx is done.
+// Run performs the periodic work of the site until ctx is done. Jobs with a
+// long interval also run soon after the start, or they would never run on a
+// site that is restarted often.
 func (s *Site) Run(ctx context.Context) {
-	every := func(d time.Duration, f func()) {
+	every := func(first, interval time.Duration, f func()) {
 		go func() {
-			t := time.NewTicker(d)
-			defer t.Stop()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-t.C:
-					f()
-				}
+			for wait := first; sleep(ctx, wait); wait = interval {
+				f()
 			}
 		}()
 	}
@@ -37,12 +36,24 @@ func (s *Site) Run(ctx context.Context) {
 			f()
 		}
 	}
-	every(30*time.Second, locked(s.refreshRanking))
-	every(45*time.Second, locked(s.updateRandomAverage))
-	every(time.Hour, locked(s.forgetVisitors))
-	every(24*time.Hour, locked(s.mergeTags))
+	every(30*time.Second, 30*time.Second, locked(s.refreshRanking))
+	every(45*time.Second, 45*time.Second, locked(s.updateRandomAverage))
+	every(time.Hour, time.Hour, locked(s.forgetVisitors))
+	every(time.Minute, 24*time.Hour, locked(s.mergeTags))
 	if s.opt.Archive {
-		every(24*time.Hour, func() { s.findArchived(ctx) })
+		every(5*time.Minute, time.Hour, func() { s.findArchived(ctx) })
+	}
+}
+
+// sleep waits for d. It returns false if ctx is done first.
+func sleep(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
 	}
 }
 
@@ -68,7 +79,29 @@ func (s *Site) updateRandomAverage() {
 	}
 }
 
-// findArchived looks up copies of stories in the Internet Archive.
+// Looking for copies of stories in the Internet Archive.
+const (
+	archiveBatch   = 25           // stories to look up each time
+	archiveRetry   = 24 * 60 * 60 // seconds before a story is looked up again
+	archiveErrors  = 3            // errors in a row before giving up for now
+	archiveAddress = "https://archive.org/wayback/available?url="
+)
+
+// unarchived returns the stories to look up next: new ones first, and then
+// those that were looked up the longest time ago.
+func (s *Site) unarchived() []*store.Item {
+	l := keep(s.stories, func(i *store.Item) bool {
+		return i.Type == store.Story && i.Live() && i.URL != "" && i.ArchiveURL == "" &&
+			s.now()-s.archiveChecked[i.ID] >= archiveRetry
+	})
+	slices.SortStableFunc(l, func(a, b *store.Item) int {
+		return cmp.Compare(s.archiveChecked[a.ID], s.archiveChecked[b.ID])
+	})
+	return firstN(l, archiveBatch)
+}
+
+// findArchived looks up a batch of stories. The site is only locked between
+// the requests.
 func (s *Site) findArchived(ctx context.Context) {
 	type story struct {
 		id  int
@@ -76,40 +109,93 @@ func (s *Site) findArchived(ctx context.Context) {
 	}
 	var todo []story
 	s.mu.Lock()
-	for _, i := range s.stories {
-		if i.Type == store.Story && i.URL != "" && i.ArchiveURL == "" && len(todo) < 50 {
-			todo = append(todo, story{i.ID, i.URL})
-		}
+	for _, i := range s.unarchived() {
+		todo = append(todo, story{i.ID, i.URL})
 	}
 	s.mu.Unlock()
+
+	found, checked, failed := 0, 0, 0
 	for _, t := range todo {
-		found, err := s.archived(t.url)
-		if err != nil {
-			log.Printf("internet archive: %v", err)
-		} else if strings.HasPrefix(found, "http") && !strings.ContainsAny(found, `"<>`) {
-			s.mu.Lock()
-			s.items[t.id].ArchiveURL = found
-			s.store.SaveItem(s.items[t.id])
-			s.mu.Unlock()
+		if checked > 0 && !sleep(ctx, s.archivePause) {
+			break
 		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(time.Second):
+		to, err := s.archived(ctx, t.url)
+		if ctx.Err() != nil {
+			break
+		}
+		checked++
+		s.mu.Lock()
+		s.archiveChecked[t.id] = s.now() // also after an error, so that it can't block the others
+		i := s.items[t.id]
+		if err == nil && i.URL == t.url && strings.HasPrefix(to, "http") && !strings.ContainsAny(to, `"<> `) {
+			i.ArchiveURL = to
+			s.store.SaveItem(i)
+			found++
+		}
+		s.mu.Unlock()
+		if err == nil {
+			failed = 0
+			continue
+		}
+		log.Printf("internet archive: %v", err)
+		if failed++; failed == archiveErrors {
+			break
 		}
 	}
+	if checked == 0 {
+		return
+	}
+	log.Printf("internet archive: found %d of %d stories", found, checked)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.saveArchiveChecked()
 }
 
-func (s *Site) archived(u string) (string, error) {
-	resp, err := s.http.Get("https://archive.org/wayback/available?url=" + url.QueryEscape(u))
+func (s *Site) loadArchiveChecked() error {
+	l, err := s.store.LoadList("archive-checked")
+	for _, x := range l {
+		if p := asList(x); len(p) == 2 {
+			id, _ := p[0].(int64)
+			s.archiveChecked[int(id)], _ = p[1].(int64)
+		}
+	}
+	return err
+}
+
+// saveArchiveChecked saves when stories without a copy were last looked up.
+func (s *Site) saveArchiveChecked() {
+	var l sexp.List
+	for _, i := range s.stories {
+		if t := s.archiveChecked[i.ID]; t == 0 {
+			continue
+		} else if i.ArchiveURL != "" {
+			delete(s.archiveChecked, i.ID)
+		} else {
+			l = append(l, sexp.List{i.ID, t})
+		}
+	}
+	s.store.SaveList("archive-checked", l)
+}
+
+// archived returns the address of a copy, or "" if there is none.
+func (s *Site) archived(ctx context.Context, u string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, archiveAddress+url.QueryEscape(u), nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", siteName+" ("+siteURL+")")
+	resp, err := s.http.Do(req)
 	if err != nil {
 		return "", err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", errors.New(resp.Status)
+	}
 	var r struct {
 		Snapshots struct{ Closest struct{ URL string } } `json:"archived_snapshots"`
 	}
-	err = json.NewDecoder(resp.Body).Decode(&r)
+	err = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&r)
 	return r.Snapshots.Closest.URL, err
 }
 

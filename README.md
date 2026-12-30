@@ -25,7 +25,7 @@ Put the settings for a server in a file called `local.mk`, which git ignores:
 |---|---|---|
 | `-data` | `www` | data directory, created if it doesn't exist |
 | `-addr` | `:8080` | address to listen on |
-| `-archive` | `true` | look up stories in the Internet Archive once a day |
+| `-archive` | `true` | look for copies of stories in the Internet Archive |
 | `-enforce-oversubmit` | `false` | limit how fast new users can post |
 
 To build for a server from another machine:
@@ -117,6 +117,10 @@ Changed:
 - Pages aren't cached.
 - The front page is ranked again after each vote and every 30 seconds, instead
   of one story at a time.
+- Stories are looked up in the Internet Archive every hour, starting five minutes
+  after the start, 25 at a time. All stories get their turn, not just the newest
+  50. The Arc version did this once a day, and never if it was restarted more
+  often. Tags are merged a minute after the start and then daily.
 - Users can't post a comment that is only white space.
 - Unknown items, users and pages give status 404 instead of 200.
 - Request logs have a simpler format, and there is no `diag` log.

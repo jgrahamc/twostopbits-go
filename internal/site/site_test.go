@@ -2,6 +2,8 @@ package site
 
 import (
 	"bufio"
+	"context"
+	"errors"
 	"fmt"
 	"html"
 	"net"
@@ -685,4 +687,74 @@ func TestTopColor(t *testing.T) {
 	p.TopColor = "}</style>" // damaged data
 	x.lacks(a.get("news"), "}</style></style>")
 	x.lacks(a.get("news"), ".topcolor {")
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestInternetArchive(t *testing.T) {
+	x := newTester(t, nil)
+	a := x.signup("alice")
+	for n := range 60 {
+		a.story(fmt.Sprintf("Story %d", n+1), fmt.Sprintf("http://example.com/%d?a=b&c", n+1), "", "")
+	}
+	a.story("No URL", "", "text", "")
+
+	var asked []string
+	status := 200
+	setup := func() {
+		x.site.archivePause = 0
+		x.site.http.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+			if status == 0 {
+				return nil, errors.New("no connection")
+			}
+			u := r.URL.Query().Get("url")
+			asked = append(asked, u)
+			w := httptest.NewRecorder()
+			w.WriteHeader(status)
+			if u == "http://example.com/60?a=b&c" { // the only one with a copy
+				fmt.Fprintf(w, `{"url": "x", "archived_snapshots": {"closest": {"status": "200", "available": true, "url": "http://web.archive.org/web/2026/%s", "timestamp": "2026"}}}`, u)
+			} else {
+				fmt.Fprint(w, `{"url": "x", "archived_snapshots": {}}`)
+			}
+			return w.Result(), nil
+		})
+	}
+	setup()
+	run := func(want int, first string) {
+		t.Helper()
+		asked = nil
+		x.site.findArchived(context.Background())
+		if len(asked) != want || want > 0 && asked[0] != "http://example.com/"+first+"?a=b&c" {
+			t.Errorf("asked for %d stories, want %d starting with %s: %v", len(asked), want, first, asked)
+		}
+	}
+	run(25, "60") // the newest first
+	x.contains(x.visitor().get("item?id=60"), `| <a href="http://web.archive.org/web/2026/http://example.com/60?a=b&c">ia</a>`)
+	x.clock += 3600
+	x.restart() // it goes on where it was
+	setup()
+	run(25, "35")
+	x.clock += 3600
+	run(10, "10")
+	run(0, "") // everything was checked today
+	x.clock += 24 * 3600
+	run(25, "59") // the longest ago, without the one that was found
+
+	// Errors stop a batch, but the next one goes on with other stories.
+	status = 429
+	run(3, "34")
+	status = 0
+	run(0, "")
+	status = 200
+	run(25, "28")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	asked = nil
+	x.site.findArchived(ctx)
+	if len(asked) > 1 {
+		t.Errorf("went on after it was stopped: %v", asked)
+	}
 }
