@@ -1027,3 +1027,24 @@ func TestSignupLimit(t *testing.T) {
 		t.Errorf("%d accounts were made", made)
 	}
 }
+
+// TestArcLeftovers checks that temporary files of the Arc version, which can
+// be empty, cut off or complete, don't get in the way.
+func TestArcLeftovers(t *testing.T) {
+	x := newTester(t, map[string]string{
+		"profile/Anarchy":                         `((id "Anarchy") (karma 7))`,
+		"profile/Anarchy.17886099101788609910934": "",
+		"profile/Anarchy.17886099101788609910935": `((id "Anar`,
+		"profile/Anarchy.17886099101788609910936": `((id "Anarchy") (karma 3))`,
+		"story/1":                              `((id 1) (type story) (title "T") (by "Anarchy") (time 1799999000) (score 1))`,
+		"story/1.17886099101788609910934":      "",
+		"page/1.17886099101788609910934":       "",
+		"vote/Anarchy.17886099101788609910934": "",
+	})
+	if len(x.site.profiles) != 1 || x.site.profile("Anarchy").Karma != 7 || len(x.site.items) != 1 || len(x.site.pages) != 0 {
+		t.Errorf("%d profiles, %d items, %d pages", len(x.site.profiles), len(x.site.items), len(x.site.pages))
+	}
+	if _, err := os.Stat(filepath.Join(x.dir, "profile/Anarchy.17886099101788609910934")); err != nil {
+		t.Error(err)
+	}
+}

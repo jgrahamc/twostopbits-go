@@ -96,19 +96,29 @@ func (s *Store) write(name string, v any) {
 	}
 }
 
-// names lists a subdirectory, deleting temporary files from a crash.
+// names lists a subdirectory, deleting temporary files from a crash. Those of
+// the Arc version, such as Anarchy.17886099101788609910934, are left alone: no
+// id or user name contains a dot.
 func (s *Store) names(dir string) ([]string, error) {
 	entries, err := os.ReadDir(s.Path(dir))
 	if err != nil {
 		return nil, err
 	}
 	var out []string
+	ignored, example := 0, ""
 	for _, e := range entries {
-		if strings.HasSuffix(e.Name(), ".tmp") {
-			os.Remove(filepath.Join(s.Path(dir), e.Name()))
-		} else if !e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
-			out = append(out, e.Name())
+		switch name := e.Name(); {
+		case e.IsDir(), strings.HasPrefix(name, "."):
+		case strings.HasSuffix(name, ".tmp"):
+			os.Remove(filepath.Join(s.Path(dir), name))
+		case strings.Contains(name, "."):
+			ignored, example = ignored+1, name
+		default:
+			out = append(out, name)
 		}
+	}
+	if ignored > 0 {
+		log.Printf("ignoring %d temporary files in %s, such as %s", ignored, dir, example)
 	}
 	return out, nil
 }
