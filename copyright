@@ -1,2 +1,5 @@
-This software is copyright (c) Paul Graham and Robert Morris.  Permission
-to use it is granted under the Perl Foundations's Artistic License 2.0.
+The original news.arc is copyright (c) Paul Graham and Robert Morris.
+Two Stop Bits and this Go port are copyright (c) 2026 John Graham-Cumming.
+
+Permission to use this software is granted under the Artistic License 2.0.
+See the file LICENSE.

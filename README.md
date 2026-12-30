@@ -128,5 +128,5 @@ Left out:
 
 ## License
 
-The original `news.arc` is copyright Paul Graham and Robert Morris, under the
-Artistic License 2.0: see `copyright`. See `LICENSE` for the rest.
+[Artistic License 2.0](LICENSE), the license of the original `news.arc` by Paul
+Graham and Robert Morris, which this is a port of. See [copyright](copyright).
