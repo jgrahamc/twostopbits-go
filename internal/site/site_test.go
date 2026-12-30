@@ -3,6 +3,9 @@ package site
 import (
 	"bufio"
 	"context"
+	"crypto/sha512"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
@@ -15,10 +18,19 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/jgrahamc/twostopbits-go/internal/store"
 )
+
+func init() { passwordRounds = 1000 } // tests don't have to be slow
+
+func legacyHash(pw string) string {
+	h := sha512.Sum512([]byte(pw))
+	return legacyPrefix + hex.EncodeToString(h[:])
+}
 
 type tester struct {
 	*testing.T
@@ -66,7 +78,11 @@ func (x *tester) visitor() *browser {
 func (x *tester) signup(name string) *browser {
 	x.Helper()
 	v := x.visitor()
-	if r := v.post("signup", "u", name, "p", "secret", "e", name+"@example.com"); r.Code != 302 {
+	if name == "admin" { // nobody can sign up with the name of an admin
+		delete(x.site.admins, name)
+		defer func() { x.site.admins[name] = true }()
+	}
+	if r := v.post("signup", "u", name, "p", "secret123", "e", name+"@example.com"); r.Code != 302 {
 		x.Fatalf("signup %s: %d %s", name, r.Code, r.Body)
 	}
 	return v
@@ -237,7 +253,7 @@ func TestLoginContinuesWhatWasStarted(t *testing.T) {
 	page := v.get("vote?for=1&dir=up&whence=newest")
 	x.contains(page, "You have to be logged in to vote.")
 	x.contains(page, `name="for" value="1"`)
-	r := v.post("login", "u", "bob", "p", "secret", "for", "1", "dir", "up", "goto", "newest")
+	r := v.post("login", "u", "bob", "p", "secret123", "for", "1", "dir", "up", "goto", "newest")
 	if r.Header().Get("Location") != "newest" || s.Score != 2 {
 		t.Errorf("went to %q, score %d", r.Header().Get("Location"), s.Score)
 	}
@@ -246,12 +262,12 @@ func TestLoginContinuesWhatWasStarted(t *testing.T) {
 	page = v.post("comment", "parent", "1", "text", `my "long" </textarea> text`).Body.String()
 	x.contains(page, "You have to be logged in to comment.")
 	x.contains(page, `value="my &#34;long&#34; &#60;/textarea&#62; text"`)
-	page = v.post("login", "u", "bob", "p", "secret", "parent", "1", "text", "my </textarea> text").Body.String()
+	page = v.post("login", "u", "bob", "p", "secret123", "parent", "1", "text", "my </textarea> text").Body.String()
 	x.contains(page, "my &#60;/textarea&#62; text</textarea>")
 
 	x.contains(v.post("login", "u", "bob", "p", "wrong", "goto", "ask").Body.String(), "Bad login.")
-	x.contains(v.post("signup", "u", "BOB", "p", "secret", "e", "a@example.com").Body.String(), "That username is taken.")
-	x.contains(v.post("signup", "u", "../bob", "p", "secret", "e", "a@example.com").Body.String(), "Usernames can only")
+	x.contains(v.post("signup", "u", "BOB", "p", "secret123", "e", "a@example.com").Body.String(), "That username is taken.")
+	x.contains(v.post("signup", "u", "../bob", "p", "secret123", "e", "a@example.com").Body.String(), "Usernames can only")
 }
 
 func TestForgedRequestsAreRefused(t *testing.T) {
@@ -291,7 +307,7 @@ func TestPermissions(t *testing.T) {
 	bob.send("user", "id", "bob", "karma", "999", "auth", "1", "about", "hi")
 	alice.send("edit", "id", "1", "title", "Mine", "score", "99", "url", "http://x.com/12345", "dead", "yes")
 	p := x.site.profile("bob")
-	if s.Title != "Mine" || s.Score != 1 || s.URL != "" || s.Dead || s.Deleted || p.Karma != 1 || p.Auth != 0 || p.About != "hi" || x.site.profile("alice").Email != "" {
+	if s.Title != "Mine" || s.Score != 1 || s.URL != "" || s.Dead || s.Deleted || p.Karma != 1 || p.Auth != 0 || p.About != "hi" || x.site.profile("alice").Email != "alice@example.com" {
 		t.Errorf("wrong changes: %+v %+v", s, p)
 	}
 	x.contains(bob.get("saved?id=alice"), "Can't display that.")
@@ -414,7 +430,7 @@ func TestPasswordReset(t *testing.T) {
 	x.contains(v.get("newpw?key="+key), "New password")
 	x.contains(v.post("newpw", "key", key, "p", "new password").Body.String(), "Password changed.")
 	x.contains(v.post("newpw", "key", key, "p", "another").Body.String(), "expired")
-	if !x.site.passwordOK("alice", "new password") {
+	if !checkPassword(x.site.passwords["alice"], "new password") {
 		t.Error("the password is unchanged")
 	}
 	v.post("forgotpw", "u", "alice")
@@ -573,7 +589,7 @@ func TestOldData(t *testing.T) {
 		"story/9.tmp":   `((`,
 		"profile/alice": `((id "alice") (created 1700000000) (karma 7) (avg 13/9) (weight 0.5) (ignore nil) (theme 0) (custom t))`,
 		"vote/alice":    `((7 (1799999000 "1.1.1.1" "alice" up 0)))`,
-		"hpw":           `(("alice" "` + hashPassword("pw12") + `"))`,
+		"hpw":           `(("alice" "` + legacyHash("pw12") + `"))`,
 		"cooks":         `((|12345678| "alice"))`,
 		"banned-sites":  `(("bad.com" (ignore "admin" 1700000000 nil)))`,
 	})
@@ -634,7 +650,7 @@ func TestSearch(t *testing.T) {
 	a := x.signup("alice")
 	a.story("Learning C++ in 1990", "http://example.com/cpp", "", "")
 	a.story("Learning BASIC", "http://example.com/basic", "", "")
-	for q, want := range map[string]int{"learning": 2, "learning basic": 1, "c++": 1, "19[89]0": 1, "example.com": 2, "(": 0, "nothing": 0} {
+	for q, want := range map[string]int{"learning": 2, "learning basic": 1, "c++": 1, "19[89]0": 0, "1990": 1, "example.com": 2, "(": 0, "nothing": 0} {
 		if n := strings.Count(a.get(address("search", "q", q)), `class="items-list-item"`); n != want {
 			t.Errorf("%q finds %d, want %d", q, n, want)
 		}
@@ -756,5 +772,258 @@ func TestInternetArchive(t *testing.T) {
 	x.site.findArchived(ctx)
 	if len(asked) > 1 {
 		t.Errorf("went on after it was stopped: %v", asked)
+	}
+}
+
+func TestPersonalDataIsOnlyYourOwn(t *testing.T) {
+	x := newTester(t, nil)
+	alice, bob := x.signup("alice"), x.signup("bob")
+	bob.ip = "77.88.99.11"
+	s := alice.story("Mine", "http://example.com/1", "", "")
+	alice.comment(s, "my comment")
+	bob.get("vote?for=1&dir=up&by=bob&token=" + bob.token())
+	s.Flags, s.Dead, x.site.profiles["alice"].Ignore = []string{"bob"}, true, true
+	page := alice.get("personal-data")
+	if s.Score != 2 || !json.Valid([]byte(page)) {
+		t.Errorf("score %d, data %s", s.Score, page)
+	}
+	x.contains(page, "http://example.com/1")
+	x.contains(page, "my comment")
+	x.contains(page, "alice@example.com")
+	for _, bad := range []string{"bob", "77.88", "ignore", "dead\":\"t", "flags", "weight"} {
+		x.lacks(page, bad)
+	}
+}
+
+func TestClientIP(t *testing.T) {
+	for _, c := range []struct{ peer, cloudflare, forwarded, want string }{
+		{"127.0.0.1:99", "5.6.7.8", "1.1.1.1, 5.6.7.8", "5.6.7.8"},
+		{"[::1]:99", "2001:db8::1", "", "2001:db8::1"},
+		{"172.17.0.2:99", "5.6.7.8", "", "5.6.7.8"},         // cloudflared in a container
+		{"127.0.0.1:99", "", "1.1.1.1, 5.6.7.8", "5.6.7.8"}, // another proxy
+		{"127.0.0.1:99", "<b>", "x", "127.0.0.1"},
+		{"127.0.0.1:99", "::ffff:5.6.7.8", "", "5.6.7.8"},
+		{"9.9.9.9:99", "5.6.7.8", "5.6.7.8", "9.9.9.9"}, // not through the tunnel
+	} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = c.peer
+		if c.cloudflare != "" {
+			r.Header.Set("CF-Connecting-IP", c.cloudflare)
+		}
+		if c.forwarded != "" {
+			r.Header.Set("X-Forwarded-For", c.forwarded)
+		}
+		if got := clientIP(r); got != c.want {
+			t.Errorf("%+v: got %s", c, got)
+		}
+	}
+	if network("2001:db8:1:2:3::4") != network("2001:db8:1:2:9::9") || network("2001:db8:1:2::1") == network("2001:db8:1:3::1") || network("1.2.3.4") != "1.2.3.4" {
+		t.Error("wrong networks")
+	}
+}
+
+func TestOldBansStillWork(t *testing.T) {
+	x := newTester(t, map[string]string{"banned-ips": `(("5.5.5.5, 172.70.1.1" ("admin" 1700000000 nil)) ("6.6.6.6" (nil 1700000000 nil)))`})
+	a := x.signup("alice")
+	for _, ip := range []string{"5.5.5.5", "6.6.6.6", "7.7.7.7"} {
+		a.ip = ip
+		if s := a.story("From "+ip, "http://example.com/"+ip, "", ""); s.Dead != (ip != "7.7.7.7") {
+			t.Errorf("%s: dead is %v", ip, s.Dead)
+		}
+	}
+}
+
+func TestPasswordGuessing(t *testing.T) {
+	x := newTester(t, nil)
+	x.signup("alice")
+	guess := func(v *browser, pw string) string { return v.post("login", "u", "alice", "p", pw).Body.String() }
+	v := x.visitor()
+	for range 10 {
+		x.contains(guess(v, "wrong"), "Bad login.")
+	}
+	x.contains(guess(v, "secret123"), msgManyLogins)        // even the right one
+	x.lacks(guess(x.visitor(), "secret123"), msgManyLogins) // from elsewhere
+	for n := range 20 {
+		if n%5 == 0 {
+			v = x.visitor()
+		}
+		x.contains(guess(v, "wrong"), "Bad login.")
+	}
+	x.contains(guess(x.visitor(), "secret123"), msgManyLogins) // many addresses, one account
+	x.clock += 3601
+	x.lacks(guess(x.visitor(), "secret123"), msgManyLogins)
+
+	// Logging in successfully is not limited.
+	v = x.visitor()
+	for range 50 {
+		if r := v.post("login", "u", "alice", "p", "secret123"); r.Code != 302 {
+			t.Fatal(r.Body)
+		}
+	}
+}
+
+func TestGuessingAtTheSameTime(t *testing.T) {
+	x := newTester(t, nil)
+	x.signup("alice")
+	var checked atomic.Int32
+	var wg sync.WaitGroup
+	v := x.visitor()
+	for range 100 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			b := *v
+			if strings.Contains(b.post("login", "u", "alice", "p", "wrong").Body.String(), "Bad login.") {
+				checked.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if n := checked.Load(); n != 10 {
+		t.Errorf("%d guesses were checked", n)
+	}
+}
+
+func TestChangingThePasswordEndsSessions(t *testing.T) {
+	x := newTester(t, nil)
+	a := x.signup("alice")
+	thief := *a
+	x.contains(thief.get("news"), "logout")
+
+	x.contains(a.send("resetpw", "old", "wrong", "p", "new password").Body.String(), "Your current password is wrong.")
+	x.contains(a.send("resetpw", "p", "new password").Body.String(), "Your current password is wrong.")
+	x.contains(a.send("resetpw", "old", "secret123", "p", "short").Body.String(), "Passwords should be")
+	if r := a.send("resetpw", "old", "secret123", "p", "new password"); r.Code != 302 {
+		t.Fatal(r.Body)
+	}
+	x.contains(a.get("news"), "logout") // still logged in here
+	x.lacks(thief.get("news"), "logout")
+	x.restart()
+	x.contains(a.get("news"), "logout")
+	x.lacks(thief.get("news"), "logout")
+
+	// The same for a link from an email, which also ends other links.
+	sent := make(chan string, 2)
+	x.site.sendMail = func(_, _, body string) error { _, k, _ := strings.Cut(body, "key="); sent <- k; return nil }
+	v := x.visitor()
+	v.post("forgotpw", "u", "alice")
+	v.post("forgotpw", "u", "alice")
+	k1, k2 := <-sent, <-sent
+	x.contains(v.post("newpw", "key", k1, "p", "newer password").Body.String(), "Password changed.")
+	x.contains(v.post("newpw", "key", k2, "p", "another password").Body.String(), "expired")
+	x.lacks(a.get("news"), "logout")
+}
+
+func TestOldPasswordsAreUpgraded(t *testing.T) {
+	x := newTester(t, map[string]string{"hpw": `(("alice" "` + legacyHash("pw12") + `") ("bob" "` + legacyHash("pw34") + `"))`, "cooks": `((abcd1234 "alice"))`})
+	v := x.visitor()
+	x.contains(v.post("login", "u", "alice", "p", "pw34").Body.String(), "Bad login.")
+	if !strings.HasPrefix(x.site.passwords["alice"], legacyPrefix) {
+		t.Error("a wrong password replaced the hash")
+	}
+	for range 2 { // with the old hash and with the new one
+		if r := v.post("login", "u", "alice", "p", "pw12"); r.Code != 302 {
+			t.Fatal(r.Body)
+		}
+		x.restart()
+	}
+	if h := x.site.passwords["alice"]; !strings.HasPrefix(h, "pbkdf2-sha512$1000$") {
+		t.Errorf("the hash is %s", h)
+	}
+	if !strings.HasPrefix(x.site.passwords["bob"], legacyPrefix) {
+		t.Error("bob's password changed")
+	}
+	if len(v.cookie) != cookieLength || x.site.cookies["abcd1234"] != "" {
+		t.Error("the short cookie from Arc is still in use")
+	}
+	if a, b := hashPassword("x"), hashPassword("x"); a == b || checkPassword(a, "y") || !checkPassword(a, "x") || checkPassword("", "") || checkPassword("pbkdf2-sha512$1$$", "") {
+		t.Error("hashing is broken")
+	}
+	for _, f := range []string{"hpw", "cooks", "profile/alice"} {
+		if i, err := os.Stat(filepath.Join(x.dir, f)); err != nil || i.Mode().Perm() != 0o600 {
+			t.Errorf("%s: %v %v", f, i.Mode(), err)
+		}
+	}
+	if i, _ := os.Stat(x.dir); i.Mode().Perm() != 0o700 {
+		t.Errorf("the data directory has mode %v", i.Mode())
+	}
+}
+
+func TestEmailAddress(t *testing.T) {
+	x := newTester(t, map[string]string{"admins": ""})
+	a, b := x.signup("alice"), x.signup("bob")
+	sent := make(chan string, 9)
+	x.site.sendMail = func(to, _, _ string) error { sent <- to; return nil }
+	x.contains(a.get("user?id=alice"), `value="alice@example.com"`)
+
+	x.contains(a.send("user", "id", "alice", "email", "new@example.com", "about", "hi").Body.String(), "Please enter your current password.")
+	x.contains(a.send("user", "id", "alice", "email", "new@example.com", "pw", "wrong").Body.String(), "Your email was not changed.")
+	x.contains(a.send("user", "id", "alice", "email", "x@example.com\r\nBcc: y@example.com", "pw", "secret123").Body.String(), "not a valid email")
+	b.send("user", "id", "alice", "email", "bob@example.com", "pw", "secret123")
+	if x.site.emailOf("alice") != "alice@example.com" || x.site.profile("alice").About != "hi" {
+		t.Errorf("%s, %+v", x.site.emailOf("alice"), x.site.profile("alice"))
+	}
+	x.lacks(a.send("user", "id", "alice", "email", "alice@example.com", "about", "ho").Body.String(), "current password.") // unchanged
+	a.send("user", "id", "alice", "email", "new@example.com", "pw", "secret123")
+	x.restart()
+	x.site.sendMail = func(to, _, _ string) error { sent <- to; return nil }
+	v := x.visitor()
+	for range 5 {
+		v.post("forgotpw", "u", "alice")
+	}
+	for range 3 {
+		if to := <-sent; to != "new@example.com" {
+			t.Errorf("sent to %s", to)
+		}
+	}
+	x.contains(v.post("forgotpw", "u", "alice").Body.String(), "already emailed you")
+	if len(sent) > 0 {
+		t.Error("too many emails were sent")
+	}
+}
+
+func TestAdminNamesAreReserved(t *testing.T) {
+	x := newTester(t, map[string]string{"profile/carol": `((id "carol") (karma 900) (auth 1))`})
+	for _, name := range []string{"admin", "Admin", "carol", "CAROL"} {
+		x.contains(x.visitor().post("signup", "u", name, "p", "secret123", "e", "a@example.com").Body.String(), "That username is taken.")
+	}
+}
+
+func TestLargeInput(t *testing.T) {
+	x := newTester(t, nil)
+	a := x.signup("alice")
+	s := a.story("T", "", "text", "")
+	big := strings.Repeat("é", textLimit+1)
+	x.contains(a.send("comment", "parent", "1", "text", big).Body.String(), "too long")
+	x.contains(a.send("submit", "t", "T", "x", big).Body.String(), "too long")
+	x.contains(a.send("submit", "t", "T", "u", "http://example.com/"+strings.Repeat("a", 3000)).Body.String(), "too long")
+	x.contains(a.send("edit", "id", "1", "text", big).Body.String(), "too long")
+	x.contains(a.send("user", "id", "alice", "about", big).Body.String(), "too long")
+	if len(x.site.items) != 1 || s.Text != "text" || x.site.profile("alice").About != "" {
+		t.Error("something large was saved")
+	}
+	if c := a.comment(s, strings.Repeat("é", textLimit)); len(c.Text) != 2*textLimit {
+		t.Error("a comment of the maximum size was cut")
+	}
+	if r := a.post("login", "u", strings.Repeat("a", maxBody)); r.Code != 400 {
+		t.Errorf("a huge form: %d", r.Code)
+	}
+	a.post("login", "u", strings.Repeat("a", 100000))
+	if n := len(x.site.stats.badLogins[0].user); n > 40 {
+		t.Errorf("%d bytes of a user name were kept", n)
+	}
+}
+
+func TestSignupLimit(t *testing.T) {
+	x := newTester(t, nil)
+	v := x.visitor()
+	made := 0
+	for n := range 15 {
+		if v.post("signup", "u", fmt.Sprintf("user%d", n), "p", "secret123", "e", "a@example.com").Code == 302 {
+			made++
+		}
+	}
+	if made != 10 || len(x.site.passwords) != 10 {
+		t.Errorf("%d accounts were made", made)
 	}
 }

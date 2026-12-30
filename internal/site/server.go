@@ -11,8 +11,8 @@ import (
 	"fmt"
 	"log"
 	"math/big"
-	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"runtime/debug"
 	"slices"
@@ -23,6 +23,8 @@ import (
 
 //go:embed static
 var static embed.FS
+
+const maxBody = 256 << 10 // bytes in a form
 
 var staticTypes = map[string]string{
 	"gif": "image/gif", "png": "image/png", "svg": "image/svg+xml", "ico": "image/x-icon",
@@ -70,7 +72,7 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, hr *http.Request) {
 		status: http.StatusOK, ctype: "text/html;charset=utf-8"}
 
 	s.mu.Lock()
-	allowed := s.visitors.allow(r.ip, s.now())
+	allowed := s.visitors.allow(network(r.ip), s.now())
 	s.mu.Unlock()
 	if !allowed {
 		http.Error(w, "Too many requests.", http.StatusTooManyRequests)
@@ -81,7 +83,7 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, hr *http.Request) {
 	}
 	r.args = hr.URL.Query()
 	if hr.Method == http.MethodPost {
-		hr.Body = http.MaxBytesReader(w, hr.Body, 4<<20)
+		hr.Body = http.MaxBytesReader(w, hr.Body, maxBody)
 		if err := hr.ParseForm(); err != nil {
 			http.Error(w, "Bad request.", http.StatusBadRequest)
 			return
@@ -99,6 +101,7 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, hr *http.Request) {
 	}
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("X-Frame-Options", "SAMEORIGIN")
+	h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
 	if r.location != "" {
 		// The Location is relative, so it works behind any proxy.
 		h.Set("Location", r.location)
@@ -164,7 +167,7 @@ func (s *Site) finish(r *request, start time.Time) {
 		who = "-"
 	}
 	s.store.Append("srv-"+time.Unix(s.now(), 0).UTC().Format(time.DateOnly),
-		fmt.Sprintf("%d %s %dms %s /%s %d %s", s.now(), strings.ReplaceAll(r.ip, " ", ""), ms, r.http.Method, url.PathEscape(r.op), r.status, who))
+		fmt.Sprintf("%d %s %dms %s /%s %d %s", s.now(), strings.ReplaceAll(r.ip, " ", ""), ms, r.http.Method, url.PathEscape(r.op[:min(len(r.op), 100)]), r.status, who))
 }
 
 func (r *request) notFound(msg string) {
@@ -200,18 +203,44 @@ func staticExists(name string) bool {
 	return err == nil
 }
 
-// clientIP identifies the visitor. Behind a proxy that is the whole
-// X-Forwarded-For header, as it was in the Arc version and in its data. The
-// proxy must set the header; otherwise visitors can claim any address.
+// clientIP returns the address of the visitor. The site runs behind a
+// Cloudflare Tunnel, which connects from this machine or its network and says
+// who the visitor is. Others who connect can't be believed.
 func clientIP(r *http.Request) string {
-	if f := r.Header.Get("X-Forwarded-For"); f != "" {
-		return f
-	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	peer, err := netip.ParseAddrPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
 	}
-	return host
+	ip := peer.Addr().Unmap()
+	if ip.IsLoopback() || ip.IsPrivate() {
+		// Cloudflare replaces this header if a visitor sends it. Visitors can
+		// put anything at the start of X-Forwarded-For, so without Cloudflare
+		// only its last address, added by the nearest proxy, counts.
+		forwarded := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+		for _, h := range []string{r.Header.Get("CF-Connecting-IP"), forwarded[len(forwarded)-1]} {
+			if a, err := netip.ParseAddr(strings.TrimSpace(h)); err == nil {
+				return a.Unmap().WithZone("").String()
+			}
+		}
+	}
+	return ip.WithZone("").String()
+}
+
+// oldIP converts an address in the data. The Arc version saved the whole
+// X-Forwarded-For header, which could hold several addresses.
+func oldIP(ip string) string {
+	first, _, _ := strings.Cut(ip, ",")
+	return strings.TrimSpace(first)
+}
+
+// network returns what limits apply to: an IPv4 address, or the IPv6 network
+// of a customer, who has any number of addresses in it.
+func network(ip string) string {
+	if a, err := netip.ParseAddr(ip); err == nil && a.Is6() {
+		p, _ := a.Prefix(64)
+		return p.String()
+	}
+	return ip
 }
 
 // Protection against forged requests: every link or form that changes
@@ -327,7 +356,7 @@ func (v *visitors) allow(ip string, now int64) bool {
 // badItem notes a request for an item that doesn't exist or was deleted.
 // Visitors who keep doing that are probably crawlers.
 func (r *request) badItem() {
-	if v := r.visitors.byIP[r.ip]; v != nil && !r.admin(r.user) {
+	if v := r.visitors.byIP[network(r.ip)]; v != nil && !r.admin(r.user) {
 		v.badItems++
 		if v.requests > 500 && v.badItems*100 > v.requests {
 			v.throttled = true
@@ -342,6 +371,7 @@ func (s *Site) forgetVisitors() {
 			delete(s.visitors.byIP, ip)
 		}
 	}
+	s.limits.prune(s.now())
 	for k, r := range s.resets {
 		if s.now() > r.expires {
 			delete(s.resets, k)

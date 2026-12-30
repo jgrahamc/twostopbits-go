@@ -150,14 +150,14 @@ func (f field) parse(v string) (string, bool) {
 	}
 	switch f.kind {
 	case textField:
-		return markup.StripTags(v), true
+		return markup.StripTags(v), len(v) <= lineLimit*4
 	case titleField:
 		return markup.StripTags(v), !blank(v)
 	case urlField:
 		if blank(v) {
 			return "", true
 		}
-		return v, markup.ValidURL(v)
+		return v, markup.ValidURL(v) && len(v) <= urlLimit
 	case intField, posField:
 		n, ok := number()
 		n = math.RoundToEven(n)
@@ -166,7 +166,7 @@ func (f field) parse(v string) (string, bool) {
 		n, ok := number()
 		return strconv.FormatFloat(n, 'g', -1, 64), ok
 	case mdField, mdPlain:
-		return markup.FromForm(v, f.kind == mdField), true
+		return markup.FromForm(v, f.kind == mdField), !tooLong(v)
 	case yesNoField:
 		return v, v == "yes" || v == "no"
 	case choiceField:

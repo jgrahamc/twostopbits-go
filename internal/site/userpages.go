@@ -14,15 +14,18 @@ import (
 
 func userOp(r *request) {
 	if u := r.arg("id"); r.userExists(u) {
-		r.userPage(u)
+		r.userPage(u, "")
 	} else {
 		r.status = 404
 		r.message("No such user.")
 	}
 }
 
-func (r *request) userPage(subject string) {
+func (r *request) userPage(subject, msg string) {
 	r.layout("", "Profile: "+subject, "user?id="+subject, func() {
+		if msg != "" {
+			r.w("<b>", msg, "</b><br><br>")
+		}
 		r.fieldForm("user", r.userFields(subject), hidden("id", subject))
 		posts := r.submissions(subject)
 		if slices.ContainsFunc(posts, func(i *store.Item) bool { return i.Type == store.Story }) {
@@ -65,6 +68,10 @@ func (r *request) userFields(subject string) []field {
 		}
 		return strconv.FormatInt(t, 10)
 	}
+	confirm := ""
+	if own {
+		confirm = `<input type=password name="pw" size=20> (only to change your email)`
+	}
 	return []field{
 		{kind: htmlField, name: "user", value: subject, view: true},
 		{kind: textField, name: "name", value: p.Name, view: named, edit: named},
@@ -79,7 +86,8 @@ func (r *request) userFields(subject string) []field {
 		{kind: yesNoField, name: "ignore", value: yesNo(p.Ignore), view: editor, edit: editor},
 		{kind: numField, name: "weight", value: strconv.FormatFloat(p.Weight, 'g', -1, 64), view: admin, edit: admin},
 		{kind: mdPlain, name: "about", value: p.About, view: true, edit: private},
-		{kind: textField, name: "email", value: p.Email, view: private, edit: private},
+		{kind: textField, name: "email", value: r.emailOf(subject), view: private, edit: private},
+		{kind: htmlField, name: "current password", value: confirm, view: own},
 		{kind: yesNoField, name: "showdead", value: yesNo(p.ShowDead), view: private, edit: private},
 		{kind: yesNoField, name: "noprocrast", value: yesNo(p.NoProcrast), view: private, edit: private},
 		{kind: htmlField, name: "firstview", value: when(p.FirstView), view: admin},
@@ -105,6 +113,10 @@ func userPost(r *request) {
 	if !r.checkAuth() {
 		return
 	}
+	msg := ""
+	if tooLong(r.arg("about")) {
+		msg = msgLongText + " Your change to it was not saved."
+	}
 	changed := false
 	r.readFields(r.userFields(subject), func(name, v string) {
 		changed = true
@@ -129,7 +141,9 @@ func userPost(r *request) {
 		case "about":
 			p.About = v
 		case "email":
-			p.Email = v
+			if m := r.changeEmail(subject, strings.TrimSpace(v)); m != "" {
+				msg = m + " Your email was not changed."
+			}
 		case "showdead":
 			p.ShowDead = yes
 		case "noprocrast":
@@ -156,7 +170,26 @@ func userPost(r *request) {
 	if changed {
 		r.store.SaveProfile(p)
 	}
-	r.userPage(subject)
+	r.userPage(subject, msg)
+}
+
+// changeEmail changes where a user's password reset links go. Users have to
+// give their password for it, since otherwise a stolen session would be enough
+// to take over an account. It returns what is wrong, or "".
+func (r *request) changeEmail(subject, email string) string {
+	if email == r.emailOf(subject) {
+		return ""
+	}
+	if !goodEmail(email) {
+		return "That is not a valid email address."
+	}
+	if subject == r.user {
+		if msg := r.tryPassword(subject, r.arg("pw"), "Please enter your current password."); msg != "" {
+			return msg
+		}
+	}
+	r.setEmail(subject, email)
+	return ""
 }
 
 func submittedOp(r *request) {
@@ -265,24 +298,27 @@ func welcomeOp(r *request) {
 }
 
 // personalDataOp exports what the site stores about a user, as the GDPR
-// requires.
+// requires. It must not include others, such as who voted on or flagged a
+// story, or tell users that moderators acted on them.
 func personalDataOp(r *request) {
-	mine := func(l []*store.Item) []any {
-		out := []any{}
-		for _, i := range l {
-			if r.author(r.user, i) {
-				out = append(out, jsonRecord(i.Sexp()))
-			}
-		}
-		return out
-	}
 	votes := map[int][]any{}
 	for id, v := range r.votesOf(r.user) {
 		votes[id] = []any{v.Time, v.IP, v.User, v.Dir, v.Score}
 	}
+	mine := func(l []*store.Item) []any {
+		out := []any{}
+		for _, i := range l {
+			if r.author(r.user, i) {
+				out = append(out, jsonRecord(i.Sexp(), "id", "type", "by", "ip", "time", "url", "archiveurl", "title", "text",
+					"score", "deleted", "parent", "kids", "tags", "year"))
+			}
+		}
+		return out
+	}
 	b, err := json.Marshal(map[string]any{
-		"profile": jsonRecord(r.profile(r.user).Sexp()), "account_email": r.emails[r.user],
-		"votes": votes, "comments": mine(r.comments), "stories": mine(r.stories),
+		"profile": jsonRecord(r.profile(r.user).Sexp(), "id", "name", "created", "submitted", "votes", "karma", "email", "about",
+			"showdead", "noprocrast", "firstview", "lastview", "maxvisit", "minaway", "font-size", "theme", "topcolor", "search-pref", "delay"),
+		"account_email": r.emails[r.user], "votes": votes, "comments": mine(r.comments), "stories": mine(r.stories),
 	})
 	if err != nil {
 		panic(err)
@@ -291,11 +327,15 @@ func personalDataOp(r *request) {
 	r.out.Write(b)
 }
 
-func jsonRecord(l sexp.List) map[string]any {
+// jsonRecord returns the named fields of a record. New fields aren't exported
+// until they are added to the list.
+func jsonRecord(l sexp.List, names ...string) map[string]any {
 	out := map[string]any{}
 	for _, f := range l {
 		if p := asList(f); len(p) == 2 {
-			out[store.Strings(p[:1])[0]] = p[1]
+			if name := store.Strings(p[:1])[0]; slices.Contains(names, name) {
+				out[name] = p[1]
+			}
 		}
 	}
 	return out

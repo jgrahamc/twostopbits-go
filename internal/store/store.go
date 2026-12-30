@@ -36,9 +36,13 @@ type Store struct{ dir string }
 // Open prepares dir for use, creating it if needed.
 func Open(dir string) (*Store, error) {
 	for _, d := range []string{"story", "profile", "vote", "page", "logs"} {
-		if err := os.MkdirAll(filepath.Join(dir, d), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Join(dir, d), 0o700); err != nil {
 			return nil, err
 		}
+	}
+	// The directory holds password hashes and login cookies.
+	if err := os.Chmod(dir, 0o700); err != nil {
+		log.Printf("WARNING: other users of this machine may be able to read the data: %v", err)
 	}
 	return &Store{dir}, nil
 }
@@ -80,7 +84,7 @@ func (s *Store) write(name string, v any) {
 			err = err2
 		}
 		if err == nil {
-			err = os.Chmod(f.Name(), 0o644)
+			err = os.Chmod(f.Name(), 0o600)
 		}
 		if err != nil {
 			return err
@@ -299,7 +303,7 @@ func FromStrings(l []string) sexp.List { return strList(l) }
 
 // Append adds a line to a file in the logs directory.
 func (s *Store) Append(name, line string) {
-	f, err := os.OpenFile(s.Path("logs/"+name), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(s.Path("logs/"+name), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		log.Printf("ERROR: logging: %v", err)
 		return

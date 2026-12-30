@@ -47,7 +47,7 @@ func (s *Site) vote(user, ip string, i *store.Item, dir string) {
 		if i.IsStory() {
 			s.rerank()
 		}
-		if !(s.author(user, i) || ip == i.IP && !s.editor(user) || i.Type == store.PollOpt) {
+		if !(s.author(user, i) || ip == oldIP(i.IP) && !s.editor(user) || i.Type == store.PollOpt) {
 			s.updateProfile(i.By, func(p *store.Profile) { p.Karma += n })
 		}
 	}
@@ -81,7 +81,7 @@ func (s *Site) voteCounts(user, ip string, i *store.Item, dir string) bool {
 		return false
 	}
 	legit := s.editor(user) || s.profile(user).Karma > 0
-	sameIP := slices.ContainsFunc(i.Votes, func(v store.Vote) bool { return v.IP == ip })
+	sameIP := slices.ContainsFunc(i.Votes, func(v store.Vote) bool { return oldIP(v.IP) == ip })
 	return legit || own || !sameIP
 }
 

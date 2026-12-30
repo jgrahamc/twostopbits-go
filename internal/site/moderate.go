@@ -73,10 +73,10 @@ func (s *Site) maybeBanIP(i *store.Item) {
 	if !i.Dead || !s.ignored(i.By) {
 		return
 	}
-	bad := keep(s.stories, func(x *store.Item) bool { return x.Dead && x.Type == store.Story && x.IP == i.IP })
+	bad := keep(s.stories, func(x *store.Item) bool { return x.Dead && x.Type == store.Story && oldIP(x.IP) == oldIP(i.IP) })
 	if len(bad) > deadStoriesForBan &&
 		slices.ContainsFunc(bad, func(x *store.Item) bool { return s.ignored(x.By) && x.By != i.By }) {
-		s.banIP("", i.IP, true)
+		s.banIP("", oldIP(i.IP), true)
 	}
 }
 

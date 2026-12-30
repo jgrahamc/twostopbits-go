@@ -2,7 +2,6 @@ package site
 
 import (
 	"cmp"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -55,31 +54,22 @@ func yearOp(r *request) {
 		func(i *store.Item) bool { return i.Year == year && year != "" })
 }
 
-// searchOp finds the items that contain every word. Words can be regular
-// expressions.
+// searchOp finds the items that contain every word. It doesn't take regular
+// expressions, because a slow one would hold up all other visitors.
 func searchOp(r *request) {
 	q := r.arg("q")
-	var words []func(string) bool
-	for _, w := range firstN(strings.Fields(q), 10) {
-		words = append(words, matcher(w))
+	if rs := []rune(q); len(rs) > lineLimit {
+		q = string(rs[:lineLimit])
 	}
+	words := firstN(strings.Fields(strings.ToLower(q)), 10)
 	found := keep(slices.Concat(r.stories, r.comments), func(i *store.Item) bool {
-		return r.canSee(r.user, i) && !slices.ContainsFunc(words, func(match func(string) bool) bool {
-			return !match(i.Title) && !match(i.URL) && !match(i.By) && !match(i.Text)
-		})
+		if !r.canSee(r.user, i) {
+			return false
+		}
+		text := strings.ToLower(i.Title + "\n" + i.URL + "\n" + i.By + "\n" + i.Text)
+		return !slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(text, w) })
 	})
 	r.listPage(found, "search", `Search results for "`+markup.Escape(q)+`"`, address("search", "q", q), true)
-}
-
-// matcher returns a case-insensitive test for a word or regular expression.
-func matcher(w string) func(string) bool {
-	if regexp.QuoteMeta(w) != w {
-		if re, err := regexp.Compile("(?i:" + w + ")"); err == nil {
-			return re.MatchString
-		}
-	}
-	w = strings.ToLower(w) // much faster than a regular expression
-	return func(s string) bool { return strings.Contains(strings.ToLower(s), w) }
 }
 
 func tagsOp(r *request) {

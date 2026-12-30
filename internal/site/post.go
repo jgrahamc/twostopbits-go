@@ -25,6 +25,7 @@ const (
 var (
 	msgTooLong  = fmt.Sprintf("Please make title < %d characters.", titleLimit)
 	msgTooMany  = fmt.Sprintf("Too many tags. Maximum is %d tags.", tagsLimit)
+	msgLongText = fmt.Sprintf("That text is too long. Please keep it below %d characters.", textLimit)
 	msgLongTags = fmt.Sprintf("Tags can't be more than %d characters each.", tagLimit)
 )
 
@@ -58,6 +59,8 @@ func checkTags(tags []string) string {
 	return ""
 }
 
+func tooLong(text string) bool { return utf8.RuneCountInString(text) > textLimit }
+
 func blank(s string) bool { return strings.TrimSpace(s) == "" }
 
 // checkStory returns what is wrong with a submission, or "".
@@ -67,6 +70,10 @@ func checkStory(f storyForm) string {
 		return msgRetry
 	case utf8.RuneCountInString(f.title) > titleLimit:
 		return msgTooLong
+	case len(f.url) > urlLimit:
+		return "That url is too long."
+	case tooLong(f.text):
+		return msgLongText
 	case blank(f.url) && blank(f.text):
 		return msgBothBlank
 	case checkTags(parseTags(f.tags)) != "":
@@ -211,5 +218,5 @@ func (s *Site) tooFast(user, ip, kind string) bool {
 		false: {store.Story: 1, store.Comment: 10},
 		true:  {store.Story: 0, store.Comment: 1},
 	}[s.badUser(user)][kind]
-	return s.recentItems(180, func(i *store.Item) bool { return s.author(user, i) || i.IP == ip }) > limit
+	return s.recentItems(180, func(i *store.Item) bool { return s.author(user, i) || oldIP(i.IP) == ip }) > limit
 }

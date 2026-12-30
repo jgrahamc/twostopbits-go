@@ -159,7 +159,7 @@ func killAllPost(r *request) {
 
 func banIPOp(r *request) {
 	if r.checkAuth() {
-		if ip := strings.TrimSpace(r.arg("ip")); ip != "" {
+		if ip := oldIP(r.arg("ip")); ip != "" {
 			r.banIP(r.user, ip, r.arg("ban") == "yes")
 		}
 		r.redirect("badips")
@@ -306,9 +306,9 @@ func badIPsOp(r *request) {
 		if i := r.items[id]; i == nil {
 			continue
 		} else if i.Dead && canComment(i) {
-			dead[i.IP] = append(dead[i.IP], i)
+			dead[oldIP(i.IP)] = append(dead[oldIP(i.IP)], i)
 		} else {
-			live[i.IP] = append(live[i.IP], i)
+			live[oldIP(i.IP)] = append(live[oldIP(i.IP)], i)
 		}
 	}
 	if ip := r.arg("ip"); ip != "" {

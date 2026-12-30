@@ -36,9 +36,12 @@ const (
 	threadsPerPage = 10  // threads on a page
 	maxListed      = 210 // items on all pages of a list
 
-	titleLimit = 80 // characters
-	tagsLimit  = 8  // tags on a story
-	tagLimit   = 16 // characters in a tag
+	titleLimit = 80    // characters
+	tagsLimit  = 8     // tags on a story
+	tagLimit   = 16    // characters in a tag
+	textLimit  = 20000 // characters in a comment, or the text of a story or profile
+	lineLimit  = 200   // characters in other fields
+	urlLimit   = 2000
 
 	userEditTime      = 14 * 24 * 60 // how long users can edit what they post
 	editorEditTime    = 24 * 60
@@ -100,6 +103,7 @@ type Site struct {
 	cookies   map[string]string // cookie to user
 	cookieOf  map[string]string // user to cookie
 	resets    map[string]reset  // password reset links
+	limits    limits
 
 	bannedIPs     map[string]sexp.List // to (admin time info)
 	bannedSites   map[string]sexp.List // to (kill-or-ignore admin time info)
@@ -126,7 +130,7 @@ func New(st *store.Store, opt Options) (*Site, error) {
 		opt: opt, store: st, now: func() int64 { return time.Now().Unix() },
 		votes: map[string]map[int]store.Vote{}, byURL: map[string]*store.Item{},
 		admins: map[string]bool{}, cookieOf: map[string]string{},
-		resets: map[string]reset{}, recentVotes: map[string][]*store.Item{},
+		resets: map[string]reset{}, limits: newLimits(), recentVotes: map[string][]*store.Item{},
 		http:           &http.Client{Timeout: 15 * time.Second},
 		archiveChecked: map[int]int64{}, archivePause: time.Second,
 	}
@@ -190,6 +194,17 @@ func New(st *store.Store, opt Options) (*Site, error) {
 	}
 	for c, u := range s.cookies {
 		s.cookieOf[u] = c
+	}
+	for ip, ban := range s.bannedIPs {
+		if x := oldIP(ip); x != ip {
+			delete(s.bannedIPs, ip)
+			s.bannedIPs[x] = ban
+		}
+	}
+	for a := range s.admins {
+		if s.passwords[a] == "" {
+			log.Printf("WARNING: the admin %s has no account", a)
+		}
 	}
 	s.index()
 	s.rerank()

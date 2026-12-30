@@ -232,6 +232,8 @@ func commentPost(r *request) {
 		r.addCommentPage(parent, whence, text, msgConfirm)
 	case blank(text):
 		r.addCommentPage(parent, whence, text, msgRetry)
+	case tooLong(text):
+		r.addCommentPage(parent, whence, text, msgLongText)
 	case r.tooFast(r.user, r.ip, store.Comment):
 		r.message(msgTooFast)
 	default:
@@ -287,17 +289,17 @@ func (r *request) editable() *store.Item {
 
 func editOp(r *request) {
 	if i := r.editable(); i != nil {
-		r.editPage(i)
+		r.editPage(i, "")
 	}
 }
 
-func (r *request) editPage(i *store.Item) {
+func (r *request) editPage(i *store.Item, msg string) {
 	here := "edit?id=" + itoa(i.ID)
 	r.layout("", "Edit", here, func() {
 		r.w("<table border=0>")
 		r.item1(i, here, false, false)
 		r.itemText(i)
-		r.w("</table><br><br>")
+		r.w("</table><br><br>", msg)
 		r.fieldForm("edit", r.itemFields(i), hidden("id", itoa(i.ID)))
 	})
 }
@@ -306,6 +308,10 @@ func editPost(r *request) {
 	i := r.editable()
 	if i == nil || !r.checkAuth() {
 		return
+	}
+	msg := ""
+	if tooLong(r.arg("text")) {
+		msg = msgLongText + " Your change to it was not saved."
 	}
 	changed := false
 	r.readFields(r.itemFields(i), func(name, v string) {
@@ -356,7 +362,7 @@ func editPost(r *request) {
 		r.store.SaveItem(i)
 		r.rerank()
 	}
-	r.editPage(i)
+	r.editPage(i, msg)
 }
 
 func deleteOp(r *request) {
@@ -440,7 +446,7 @@ func addOptOp(r *request) {
 
 func addOptPost(r *request) {
 	if p := r.ownPoll(); p != nil && r.checkAuth() {
-		r.addPollOption(r.user, r.ip, p, markup.StripTags(r.arg("x")))
+		r.addPollOption(r.user, r.ip, p, markup.Ellipsize(markup.StripTags(r.arg("x")), lineLimit))
 		r.redirect(itemURL(p))
 	}
 }

@@ -1,9 +1,6 @@
 package site
 
 import (
-	"crypto/sha512"
-	"crypto/subtle"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
@@ -15,11 +12,42 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/jgrahamc/twostopbits-go/internal/markup"
+	"github.com/jgrahamc/twostopbits-go/internal/store"
 )
 
-const minPassword = 4
+const (
+	minPassword = 8 // of new passwords
+	maxPassword = 200
+)
 
-var msgShortPassword = fmt.Sprintf("Passwords should be at least %d characters long. Please choose another.", minPassword)
+var msgBadPassword = fmt.Sprintf("Passwords should be between %d and %d characters long. Please choose another.", minPassword, maxPassword)
+
+func goodPassword(pw string) bool {
+	return utf8.RuneCountInString(pw) >= minPassword && len(pw) <= maxPassword
+}
+
+// goodEmail also refuses anything that could add headers to an email.
+func goodEmail(e string) bool {
+	a, err := mail.ParseAddress(e)
+	return err == nil && a.Address == e && len(e) <= 254
+}
+
+// emailOf is where mail for a user goes: the address in their profile, or the
+// one they signed up with.
+func (s *Site) emailOf(user string) string {
+	if e := s.profile(user).Email; goodEmail(e) {
+		return e
+	}
+	return s.emails[user]
+}
+
+func (s *Site) setEmail(user, email string) {
+	s.emails[user] = email
+	s.store.SaveMap("emails", s.emails)
+	s.updateProfile(user, func(p *store.Profile) { p.Email = email })
+}
 
 // loginPage shows the forms for logging in and creating an account. next says
 // how to continue: with a page (goto), a vote (for, dir) or a comment (parent,
@@ -45,31 +73,16 @@ func (r *request) loginPage(msg string, next url.Values) {
 
 func loginOp(r *request) { r.loginPage("", goTo(r.arg("goto"))) }
 
-func hashPassword(pw string) string {
-	h := sha512.Sum512([]byte(pw))
-	return "(stdin)= " + hex.EncodeToString(h[:]) // the prefix is from openssl
-}
-
-func (s *Site) passwordOK(user, pw string) bool {
-	h := s.passwords[user]
-	return h != "" && subtle.ConstantTimeCompare([]byte(h), []byte(hashPassword(pw))) == 1
-}
-
-func (s *Site) setPassword(user, pw string) {
-	s.passwords[user] = hashPassword(pw)
-	s.store.SaveMap("hpw", s.passwords)
-}
-
 func loginPost(r *request) {
 	user := r.arg("u")
-	rec := loginRecord{r.now(), r.ip, user}
+	rec := loginRecord{r.now(), r.ip, markup.Ellipsize(user, 30)}
 	add := func(l *[]loginRecord) {
 		*l = append(*l, rec)
 		*l = (*l)[max(0, len(*l)-1000):]
 	}
-	if !goodName(user) || !r.passwordOK(user, r.arg("p")) {
+	if msg := r.tryPassword(user, r.arg("p"), "Bad login."); msg != "" {
 		add(&r.stats.badLogins)
-		r.loginPage("Bad login.", r.args)
+		r.loginPage(msg, r.args)
 		return
 	}
 	add(&r.stats.goodLogins)
@@ -82,9 +95,20 @@ func signupPost(r *request) {
 		r.loginPage(msg, r.args)
 		return
 	}
-	r.setPassword(user, pw)
-	r.emails[user] = email
-	r.store.SaveMap("emails", r.emails)
+	if !r.limits.signupIP.use(network(r.ip), r.now()) {
+		r.loginPage("Too many new accounts. Please try again later.", r.args)
+		return
+	}
+	var hash string
+	r.unlocked(func() { hash = hashPassword(pw) })
+	if msg := r.badAccount(user, pw, email); msg != "" { // taken in the meantime
+		r.loginPage(msg, r.args)
+		return
+	}
+	r.passwords[user] = hash
+	r.store.SaveMap("hpw", r.passwords)
+	r.ensureProfile(user)
+	r.setEmail(user, email)
 	r.loggedIn(user)
 }
 
@@ -94,25 +118,45 @@ func (s *Site) badAccount(user, pw, email string) string {
 	if !goodName(user) || n < 2 || n > 15 {
 		return "Usernames can only contain letters, digits, dashes and underscores, and should be between 2 and 15 characters long. Please choose another."
 	}
-	for u := range s.passwords {
-		if strings.EqualFold(u, user) {
-			return "That username is taken. Please choose another."
-		}
+	// Names of admins without an account and of users without a password are
+	// taken too, or anybody could get their rights by signing up.
+	same := func(u string) bool { return strings.EqualFold(u, user) }
+	if hasKey(s.passwords, same) || hasKey(s.profiles, same) || hasKey(s.admins, same) {
+		return "That username is taken. Please choose another."
 	}
-	if utf8.RuneCountInString(pw) < minPassword {
-		return msgShortPassword
+	if !goodPassword(pw) {
+		return msgBadPassword
 	}
-	if utf8.RuneCountInString(email) < 6 {
+	if !goodEmail(email) {
 		return "Please provide an email, in case you need your password emailed to you."
 	}
 	return ""
 }
 
-// loggedIn sets the login cookie and continues with what the user was doing.
-func (r *request) loggedIn(user string) {
+func hasKey[V any](m map[string]V, f func(string) bool) bool {
+	for k := range m {
+		if f(k) {
+			return true
+		}
+	}
+	return false
+}
+
+// endSessions logs a user out everywhere.
+func (r *request) endSessions(user string) {
+	delete(r.cookies, r.cookieOf[user])
+	delete(r.cookieOf, user)
+	r.store.SaveMap("cooks", r.cookies)
+}
+
+const cookieLength = 20
+
+// startSession logs the visitor in.
+func (r *request) startSession(user string) {
 	c := r.cookieOf[user]
-	if c == "" {
-		c = randomString(20)
+	if len(c) < cookieLength { // none, or a short one from the Arc version
+		delete(r.cookies, c)
+		c = randomString(cookieLength)
 		r.cookies[c], r.cookieOf[user] = user, c
 		r.store.SaveMap("cooks", r.cookies)
 	}
@@ -122,6 +166,11 @@ func (r *request) loggedIn(user string) {
 		Secure: r.http.TLS != nil || r.http.Header.Get("X-Forwarded-Proto") == "https",
 	}
 	r.user = user
+}
+
+// loggedIn starts a session and continues with what the user was doing.
+func (r *request) loggedIn(user string) {
+	r.startSession(user)
 	r.ensureProfile(user)
 	r.event(r.ip, user, "login")
 
@@ -145,9 +194,7 @@ func logoutOp(r *request) {
 	if !r.checkAuth() {
 		return
 	}
-	delete(r.cookies, r.cookieOf[r.user])
-	delete(r.cookieOf, r.user)
-	r.store.SaveMap("cooks", r.cookies)
+	r.endSessions(r.user)
 	r.cookie = &http.Cookie{Name: "user", Path: "/", MaxAge: -1}
 	r.redirect("news")
 }
@@ -166,11 +213,12 @@ func (r *request) resetPage(msg string) {
 	r.layout("Reset Password", "Reset Password", "resetpw", func() {
 		if msg != "" {
 			r.w(msg)
-		} else if blank(r.profile(r.user).Email) {
+		} else if blank(r.emailOf(r.user)) {
 			r.w("Before you do this, please add your email address to your ", underlink("profile", "user?id="+r.user),
 				". Otherwise you could lose your account if you mistype your new password.")
 		}
-		r.w(`<br><br><form method=post action="resetpw">`, r.authField(), passwordInput, submitButton("reset"), "</form>")
+		r.w(`<br><br><form method=post action="resetpw">`, r.authField(),
+			`Current password: <input type=password name="old" size=20><br><br>`, passwordInput, submitButton("reset"), "</form>")
 	})
 }
 
@@ -180,11 +228,16 @@ func resetPost(r *request) {
 	if !r.checkAuth() {
 		return
 	}
-	if utf8.RuneCountInString(r.arg("p")) < minPassword {
-		r.resetPage(msgShortPassword)
+	if !goodPassword(r.arg("p")) {
+		r.resetPage(msgBadPassword)
+		return
+	}
+	if msg := r.tryPassword(r.user, r.arg("old"), "Your current password is wrong."); msg != "" {
+		r.resetPage(msg + ` If you forgot it, ` + link("get a link by email", "forgotpw") + ".")
 		return
 	}
 	r.setPassword(r.user, r.arg("p"))
+	r.startSession(r.user)
 	r.redirect("news")
 }
 
@@ -203,9 +256,17 @@ func forgotOp(r *request) {
 
 func forgotPost(r *request) {
 	user := r.arg("u")
-	email := r.emails[user]
-	if email == "" {
+	if !r.limits.resetIP.use(network(r.ip), r.now()) {
+		r.message(msgManyLogins)
+		return
+	}
+	email := r.emailOf(user)
+	if email == "" || r.passwords[user] == "" {
 		r.message("You didn't provide a valid email. Please create a fresh account.")
+		return
+	}
+	if !r.limits.resetUser.use(user, r.now()) {
+		r.message("We've already emailed you several links. Please check your spam folder, or try again in an hour.")
 		return
 	}
 	key := randomString(32)
@@ -246,12 +307,12 @@ func newPasswordPost(r *request) {
 	if !ok {
 		return
 	}
-	if utf8.RuneCountInString(r.arg("p")) < minPassword {
-		r.newPasswordPage(msgShortPassword)
+	if !goodPassword(r.arg("p")) {
+		r.newPasswordPage(msgBadPassword)
 		return
 	}
+	delete(r.resets, r.arg("key")) // first, so that it can't be used twice
 	r.setPassword(x.user, r.arg("p"))
-	delete(r.resets, r.arg("key"))
 	r.message("Password changed. " + link("Try logging in now.", "login"))
 }
 

@@ -9,7 +9,7 @@ else: no database, runtime or packages.
 
     make run
 
-This needs Go 1.23 or later. It gets the latest code from the `main` branch,
+This needs Go 1.24 or later. It gets the latest code from the `main` branch,
 builds it and starts the site. If GitHub can't be reached, it starts the code
 that is there. `make start` doesn't get the latest code.
 
@@ -33,15 +33,18 @@ To build for a server from another machine:
 
 ## Setup
 
-- **Admins:** put their user names in `www/admins`, separated by spaces or
-  lines, and restart. Then create the accounts on the site.
+- **Admins:** create their accounts on the site first. Then put their user
+  names in `www/admins`, separated by spaces or lines, and restart. Nobody can
+  sign up with a name that is in this file.
 - **Password reset email:** put the sender's address, SMTP server (`host` or
   `host:port`, using STARTTLS), user name and password in `www/app-email`, one
   per line. Put quotes around values with special characters.
 - **Private site:** put `"user:password"` in `www/private-credentials`.
-- **HTTPS:** run it behind a proxy that sets `X-Forwarded-For` and
-  `X-Forwarded-Proto`. The proxy must be the only way to reach the site, since
-  these headers are trusted.
+- **Proxy:** the site expects to be behind a Cloudflare Tunnel, or another proxy
+  on the same machine or private network that provides HTTPS. Only connections
+  from there can say who the visitor is, with `CF-Connecting-IP` or the last
+  address in `X-Forwarded-For`. Use an address such as `127.0.0.1:8080` to
+  accept nothing else.
 
 ## Moving from the Arc version
 
@@ -50,10 +53,15 @@ The data files are the same, so there is no conversion.
 1. Stop the Arc server and make a backup of its `www` directory.
 2. Start this version with `-data` set to that directory.
 
+Delete `www/cooks` before the first start. The Arc version put login cookies in
+links and logs. Everybody has to log in again.
+
 To go back, stop this version and start the Arc one on the same directory. Only
 one of them can run at a time. The Arc server gave up root privileges for user
 2 (`setuid`) after opening its port; this one doesn't, so run it as a normal
-user that owns the data directory.
+user that owns the data directory. Users who logged in to this version, or
+changed their password, can't log in to the Arc version, which doesn't know the
+new password hashes. They can reset their password there.
 
 ## Where things are
 
@@ -65,7 +73,7 @@ user that owns the data directory.
 | `internal/site/rank.go`, `vote.go`, `post.go`, `moderate.go` | the rules |
 | `internal/site/background.go` | periodic jobs, and the list of merged tags |
 | `internal/site/server.go` | requests, tokens against forgery, abuse limits |
-| `internal/site/account.go` | login, sign-up, passwords |
+| `internal/site/account.go`, `password.go` | login, sign-up, passwords and the limits on them |
 | `internal/site/layout.go`, `display.go`, `html.go` | how pages and items look |
 | `internal/site/lists.go`, `items.go`, `userpages.go`, `adminpages.go`, `feeds.go` | handlers |
 | `internal/site/static` | images, styles and scripts |
@@ -108,6 +116,17 @@ Fixed:
   `whence` could redirect to other sites.
 - Vote links contained the login cookie, which also ended up in the logs.
 
+- The export of personal data included the names and addresses of voters.
+- Visitors could claim any address, to get around limits and bans.
+- Passwords could be guessed without limit, and were stored as unsalted SHA-512
+  hashes. They are now stored with PBKDF2, from the next login of each user.
+- Changing a password didn't end sessions or ask for the old password.
+- Password reset emails went to the address from the sign-up, even after it was
+  changed in the profile. Changing it now takes the password.
+- Anybody could sign up with the name of an admin who had no account.
+- The data files could be read by all users of the server.
+- Text, URLs and other fields could be of any length.
+
 Changed:
 
 - Links and forms have fixed addresses instead of random `fnid`s, so they don't
@@ -121,6 +140,8 @@ Changed:
   after the start, 25 at a time. All stories get their turn, not just the newest
   50. The Arc version did this once a day, and never if it was restarted more
   often. Tags are merged a minute after the start and then daily.
+- New passwords need 8 characters.
+- Search looks for words, not regular expressions, which could stall the site.
 - Users can't post a comment that is only white space.
 - Unknown items, users and pages give status 404 instead of 200.
 - Request logs have a simpler format, and there is no `diag` log.

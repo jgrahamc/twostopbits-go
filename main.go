@@ -37,6 +37,7 @@ func main() {
 	srv := &http.Server{
 		Addr: *addr, Handler: s,
 		ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute,
+		MaxHeaderBytes: 64 << 10,
 	}
 	finished := make(chan struct{})
 	go func() {
