@@ -146,6 +146,11 @@ Changed:
 - Unknown items, users and pages give status 404 instead of 200.
 - Request logs have a simpler format, and there is no `diag` log.
 
+Added:
+
+- `/taggraph` shows which tags are used together. A line's thickness is the
+  number of stories with both tags.
+
 Left out:
 
 - The Arc prompt and the app editor, which ran code from the browser.

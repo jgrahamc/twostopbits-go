@@ -1,0 +1,188 @@
+<style>
+  #tag-graph svg { display: block; width: 100%; font-family: inherit; }
+  #tag-graph line { stroke: #828282; stroke-linecap: round; }
+  #tag-graph text { fill: currentColor; text-anchor: middle; dominant-baseline: central; cursor: pointer;
+                    paint-order: stroke; stroke-width: 4px; stroke-linejoin: round; }
+  #tag-graph text:focus { outline: none; text-decoration: underline; }
+  #tag-graph line.near { stroke: #d9730d; stroke-opacity: 1; }
+  #tag-graph .chosen line:not(.near) { stroke-opacity: .06; }
+  #tag-graph .chosen text:not(.near) { opacity: .2; }
+  #tag-graph p { margin: 0.5em 1em; line-height: 150%; }
+  #tag-info { min-height: 4.5em; }
+</style>
+<div id="tag-graph">
+  <p>The thicker the line, the more stories have both tags. Choose a tag to see what goes with it.</p>
+  <p><label>Show lines for at least <output id="tag-min"></output> stories
+    <input type="range" id="tag-range" min="1"></label></p>
+  <p id="tag-info" aria-live="polite"></p>
+  <svg role="group" aria-label="Graph of tags"></svg>
+  <noscript><p>The graph needs JavaScript.</p></noscript>
+</div>
+<script>
+(function() {
+  // Tags are [name, stories], most used first. Links are [tag, tag, stories].
+  const data = DATA;
+  const root = document.getElementById('tag-graph'), svg = root.querySelector('svg');
+  const range = document.getElementById('tag-range'), info = document.getElementById('tag-info');
+  const width = Math.max(300, svg.clientWidth), height = Math.max(560, Math.min(width * 0.75, 900));
+
+  // Small screens get fewer tags, so that they can be read.
+  const room = Math.max(20, Math.round(width * height / 7000));
+  const biggest = data.tags.length ? data.tags[0][1] : 1;
+  const tags = data.tags.slice(0, room).map(([name, count], i) => ({
+    name, count,
+    size: 11 + 15 * Math.sqrt(count / biggest),
+    // Start on a spiral. Nothing is random, so the graph looks the same each time.
+    x: width / 2 + Math.sqrt(i / room) * width / 2 * Math.cos(i * 2.4),
+    y: height / 2 + Math.sqrt(i / room) * height / 2 * Math.sin(i * 2.4)
+  }));
+  const links = data.links.filter(l => l[0] < tags.length && l[1] < tags.length)
+    .map(([a, b, count]) => ({a: tags[a], b: tags[b], count})).sort((x, y) => x.count - y.count);
+  const most = links.length ? links[links.length - 1].count : 1;
+
+  let page = root;
+  while (page && /^(transparent|rgba\(0, 0, 0, 0\))$/.test(getComputedStyle(page).backgroundColor)) page = page.parentElement;
+  const background = page ? getComputedStyle(page).backgroundColor : '#fff';
+
+  function add(name, attributes) {
+    const e = document.createElementNS('http://www.w3.org/2000/svg', name);
+    for (const k in attributes) e.setAttribute(k, attributes[k]);
+    svg.appendChild(e);
+    return e;
+  }
+
+  // Tags push each other away, and lines pull them together: harder if most
+  // of the stories with the rarer tag also have the other one.
+  function arrange(nodes, lines) {
+    const ideal = Math.sqrt(width * height / nodes.length) * 0.8, steps = 400;
+    for (let step = 0; step < steps; step++) {
+      const heat = width / 10 * Math.pow(1 - step / steps, 2);
+      for (const n of nodes) { n.dx = (width / 2 - n.x) * 0.5; n.dy = (height / 2 - n.y) * 0.5 * width / height; }
+      for (let i = 0; i < nodes.length; i++) {
+        for (let j = 0; j < i; j++) {
+          const a = nodes[i], b = nodes[j], x = a.x - b.x || 0.1, y = a.y - b.y || 0.1;
+          const f = ideal * ideal / (x * x + y * y);
+          a.dx += x * f; a.dy += y * f; b.dx -= x * f; b.dy -= y * f;
+        }
+      }
+      for (const {a, b, count} of lines) {
+        const x = a.x - b.x, y = a.y - b.y;
+        const f = Math.hypot(x, y) / ideal * (0.15 + count / Math.min(a.count, b.count));
+        a.dx -= x * f; a.dy -= y * f; b.dx += x * f; b.dy += y * f;
+      }
+      for (const n of nodes) {
+        const d = Math.hypot(n.dx, n.dy) || 1, move = Math.min(d, heat) / d;
+        n.x += n.dx * move; n.y += n.dy * move;
+      }
+    }
+    fit(nodes, 'x', 'w', width);
+    fit(nodes, 'y', 'h', height);
+    for (let i = 0; i < 200 && separate(nodes); i++) nodes.forEach(keepInside);
+  }
+
+  // fit stretches or shrinks the graph to the space there is.
+  function fit(nodes, at, extent, space) {
+    const low = Math.min(...nodes.map(n => n[at])), high = Math.max(...nodes.map(n => n[at]));
+    const margin = Math.max(0, ...nodes.map(n => n[extent])) / 2;
+    for (const n of nodes) n[at] = margin + (n[at] - low) / (high - low || 1) * (space - 2 * margin);
+  }
+
+  function keepInside(n) {
+    n.x = Math.max(n.w / 2, Math.min(width - n.w / 2, n.x));
+    n.y = Math.max(n.h / 2, Math.min(height - n.h / 2, n.y));
+  }
+
+  // separate moves words that overlap apart, and returns whether there were any.
+  function separate(nodes) {
+    let found = false;
+    for (let i = 0; i < nodes.length; i++) {
+      for (let j = 0; j < i; j++) {
+        const a = nodes[i], b = nodes[j];
+        const x = (a.w + b.w) / 2 - Math.abs(a.x - b.x), y = (a.h + b.h) / 2 - Math.abs(a.y - b.y);
+        if (x <= 0.5 || y <= 0.5) continue;
+        found = true;
+        if (x < y) {
+          const m = a.x < b.x ? -x / 2 : x / 2;
+          a.x += m; b.x -= m;
+        } else {
+          const m = a.y < b.y ? -y / 2 : y / 2;
+          a.y += m; b.y -= m;
+        }
+      }
+    }
+    return found;
+  }
+
+  let lines = [], nodes = [], chosen = null;
+
+  function draw() {
+    const min = +range.value;
+    document.getElementById('tag-min').value = min;
+    lines = links.filter(l => l.count >= min);
+    nodes = tags.filter(t => lines.some(l => l.a === t || l.b === t));
+    svg.replaceChildren();
+    svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+    for (const l of lines) {
+      l.e = add('line', {'stroke-width': Math.max(0.75, 14 * l.count / most), 'stroke-opacity': 0.25 + 0.35 * l.count / most});
+      const title = document.createElementNS('http://www.w3.org/2000/svg', 'title');
+      title.textContent = `${l.a.name} + ${l.b.name}: ${l.count}`;
+      l.e.appendChild(title);
+    }
+    for (const n of nodes) {
+      n.e = add('text', {'font-size': n.size, stroke: background, tabindex: 0, role: 'button'});
+      n.e.textContent = n.name;
+      n.w = n.e.getComputedTextLength() + 10;
+      n.h = n.size + 6;
+      n.e.addEventListener('mouseenter', () => { if (!chosen) show(n); });
+      n.e.addEventListener('mouseleave', () => { if (!chosen) show(null); });
+      n.e.addEventListener('click', e => { e.stopPropagation(); choose(chosen === n ? null : n); });
+      n.e.addEventListener('keydown', e => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(chosen === n ? null : n); }
+      });
+    }
+    arrange(nodes, lines);
+    for (const l of lines) for (const [k, v] of [['x1', l.a.x], ['y1', l.a.y], ['x2', l.b.x], ['y2', l.b.y]]) l.e.setAttribute(k, v);
+    for (const n of nodes) { n.e.setAttribute('x', n.x); n.e.setAttribute('y', n.y); }
+    choose(nodes.includes(chosen) ? chosen : null);
+  }
+
+  function choose(n) { chosen = n; show(n); }
+
+  function tagLink(t) {
+    const a = document.createElement('a');
+    a.href = '/tag?q=' + encodeURIComponent(t.name);
+    a.textContent = t.name;
+    return a;
+  }
+
+  // show picks out a tag and its lines, and lists the tags that go with it.
+  function show(n) {
+    svg.classList.toggle('chosen', !!n);
+    info.replaceChildren();
+    for (const t of nodes) t.e.classList.toggle('near', t === n);
+    for (const l of lines) {
+      const near = l.a === n || l.b === n;
+      l.e.classList.toggle('near', near);
+      if (near) (l.a === n ? l.b : l.a).e.classList.add('near');
+    }
+    if (!n) {
+      if (!nodes.length) info.textContent = 'No two tags have been used together that often.';
+      return;
+    }
+    const b = document.createElement('b');
+    b.appendChild(tagLink(n));
+    info.append(b, ` (${n.count} ${n.count === 1 ? 'story' : 'stories'}), with: `);
+    lines.filter(l => l.a === n || l.b === n).reverse()
+      .forEach((l, i) => info.append(i ? ', ' : '', tagLink(l.a === n ? l.b : l.a), ` ${l.count}`));
+  }
+
+  svg.addEventListener('click', () => choose(null));
+
+  // Start with the strongest lines, about as many as can be told apart.
+  range.max = most;
+  const limit = Math.round(tags.length * 1.5);
+  range.value = links.length > limit ? Math.min(most, links[links.length - limit - 1].count + 1) : 1;
+  range.addEventListener('input', draw);
+  draw();
+})();
+</script>

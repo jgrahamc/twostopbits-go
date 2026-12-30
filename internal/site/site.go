@@ -50,7 +50,8 @@ const (
 	noobTime          = 1337
 	leaderCount       = 20
 	tagCount          = 50
-	suggestedTagUses  = 4 // tags used more than this are suggested
+	graphTagCount     = 120 // most tags in the graph
+	suggestedTagUses  = 4   // tags used more than this are suggested
 	topColorKarma     = 250
 	followKarma       = 5 // links in stories above this score aren't nofollow
 	flagKarma         = 30

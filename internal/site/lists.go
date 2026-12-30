@@ -2,6 +2,8 @@ package site
 
 import (
 	"cmp"
+	_ "embed"
+	"encoding/json"
 	"slices"
 	"strings"
 
@@ -72,8 +74,9 @@ func searchOp(r *request) {
 	r.listPage(found, "search", `Search results for "`+markup.Escape(q)+`"`, address("search", "q", q), true)
 }
 
-func tagsOp(r *request) {
-	counts := r.tagCounts()
+// tagsByCount returns all tags, the most used ones first, and their counts.
+func (s *Site) tagsByCount() ([]string, map[string]int) {
+	counts := s.tagCounts()
 	var tags []string
 	for t := range counts {
 		tags = append(tags, t)
@@ -81,7 +84,13 @@ func tagsOp(r *request) {
 	slices.SortFunc(tags, func(a, b string) int {
 		return cmp.Or(cmp.Compare(counts[b], counts[a]), cmp.Compare(a, b))
 	})
+	return tags, counts
+}
+
+func tagsOp(r *request) {
+	tags, counts := r.tagsByCount()
 	r.layout("tags", "Tags", "tags", func() {
+		r.w("<p>", underlink("graph of the tags", "taggraph"), "</p>")
 		r.w(spacedTable)
 		for n, t := range firstN(tags, tagCount) {
 			r.w("<tr>", right(tagLink(t)+" "+itoa(counts[t])), "</tr>")
@@ -90,5 +99,55 @@ func tagsOp(r *request) {
 			}
 		}
 		r.w("</table>")
+	})
+}
+
+// tagGraph is what the script in taggraph.html draws.
+type tagGraph struct {
+	Tags  [][2]any `json:"tags"`  // name and number of stories
+	Links [][3]int `json:"links"` // two positions in Tags, and the number of stories with both
+}
+
+// tagGraph returns the n most used tags, and how often they are used together.
+func (s *Site) tagGraph(n int) tagGraph {
+	g := tagGraph{[][2]any{}, [][3]int{}}
+	tags, counts := s.tagsByCount()
+	position := map[string]int{}
+	for p, t := range firstN(tags, n) {
+		position[t] = p
+		g.Tags = append(g.Tags, [2]any{t, counts[t]})
+	}
+	pairs := map[[2]int]int{}
+	for _, i := range s.stories {
+		if !i.Live() {
+			continue
+		}
+		var l []int
+		for _, t := range dedup(strings.Fields(i.Tags)) {
+			if p, ok := position[t]; ok {
+				l = append(l, p)
+			}
+		}
+		slices.Sort(l)
+		for x, b := range l {
+			for _, a := range l[:x] {
+				pairs[[2]int{a, b}]++
+			}
+		}
+	}
+	for p, count := range pairs {
+		g.Links = append(g.Links, [3]int{p[0], p[1], count})
+	}
+	slices.SortFunc(g.Links, func(a, b [3]int) int { return slices.Compare(a[:], b[:]) })
+	return g
+}
+
+//go:embed taggraph.html
+var tagGraphPage string
+
+func tagGraphOp(r *request) {
+	b, _ := json.Marshal(r.tagGraph(graphTagCount)) // also escapes <, > and &
+	r.layout("tags", "Tag Graph", "taggraph", func() {
+		r.w(strings.Replace(tagGraphPage, "DATA", string(b), 1))
 	})
 }
