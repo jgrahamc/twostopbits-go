@@ -1,16 +1,37 @@
-# make run                          build from source and start the site
-# make run DATA=/path/to/www ADDR=127.0.0.1:8081
-# make run FLAGS=-archive=false     any other options
+# make run       get the latest code from GitHub, build it and start the site
+# make start     the same without getting the latest code
+# make build     only build ./twostopbits
+# make test      run the tests
+#
+# Settings can be given on the command line:
+#
+#   make run DATA=/path/to/www ADDR=127.0.0.1:8081 FLAGS=-archive=false
+#
+# or kept in a file called local.mk, which git ignores:
+#
+#   DATA = /path/to/www
+#   ADDR = 127.0.0.1:8081
+
+-include local.mk
 
 DATA  ?= www
 ADDR  ?= :8080
 FLAGS ?=
 
-.PHONY: run build test clean
+.PHONY: run pull start build test clean
+
+# The second make is there to use the new Makefile if that has changed too.
+run: pull
+	@$(MAKE) --no-print-directory start
+
+# Without a connection to GitHub, the site still has to be able to start.
+pull:
+	@git pull --ff-only origin main || \
+		echo "WARNING: could not get the latest code. Using the code that is here."
 
 # This starts the built program instead of using "go run", which doesn't pass
 # on a request to stop from kill or systemd and would leave the site running.
-run: build
+start: build
 	./twostopbits -data "$(DATA)" -addr "$(ADDR)" $(FLAGS)
 
 build:

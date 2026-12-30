@@ -9,10 +9,17 @@ else: no database, runtime or packages.
 
     make run
 
-This needs Go 1.23 or later. It builds the site from source and starts it.
-Use `make run DATA=/path/to/www ADDR=127.0.0.1:8081` for another data directory
-or address, and `FLAGS=...` for other options. `make build` only builds
-`./twostopbits`, which has these options:
+This needs Go 1.23 or later. It gets the latest code from the `main` branch,
+builds it and starts the site. If GitHub can't be reached, it starts the code
+that is there. `make start` doesn't get the latest code.
+
+Put the settings for a server in a file called `local.mk`, which git ignores:
+
+    DATA = /path/to/www
+    ADDR = 127.0.0.1:8081
+    FLAGS = -archive=false
+
+`make build` only builds `./twostopbits`, which has these options:
 
 | Option | Default | |
 |---|---|---|

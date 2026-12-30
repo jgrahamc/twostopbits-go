@@ -36,3 +36,6 @@ go.work.sum
 # The built program, and site data, which must never be committed
 /twostopbits
 /www/
+
+# Settings for make on this machine
+/local.mk
