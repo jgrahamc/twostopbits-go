@@ -1067,13 +1067,20 @@ func TestTagGraph(t *testing.T) {
 func TestTrophies(t *testing.T) {
 	x := newTester(t, nil)
 	x.signup("alice")
-	x.lacks(x.visitor().get("user?id=alice"), "trophies")
-	x.site.profiles["alice"].Karma = 286
 	page := x.visitor().get("user?id=alice")
+	x.contains(page, `Next trophy: 80 karma`)
+	x.lacks(page, "/186.png")
+	x.site.profiles["alice"].Karma = 286
+	page = x.visitor().get("user?id=alice")
 	x.contains(page, "Trophy Case")
 	x.contains(page, "/Z80.png")
-	x.contains(page, "/286.png")
-	x.lacks(page, "/386.png")
+	x.contains(page, `title="Karma above 286"`)
+	x.contains(page, `Next trophy: 386 karma`)
+	x.lacks(page, "/486.png")
+	x.site.profiles["alice"].Karma = 68000
+	page = x.visitor().get("user?id=alice")
+	x.contains(page, `title="Karma above 68000"`)
+	x.lacks(page, "Next trophy")
 	for _, b := range badges {
 		if !staticExists(b.name + ".png") {
 			t.Errorf("badge %s has no image", b.name)

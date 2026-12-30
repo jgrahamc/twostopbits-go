@@ -18,6 +18,9 @@
 .trophies li { text-align: center; padding-top: 14px; }
 .trophies img { display: block; height: 124px; width: auto; margin: 0 auto 6px; filter: drop-shadow(0 3px 3px rgba(0, 0, 0, .7)); }
 .trophies span { display: inline-block; padding: 1px 7px; border-radius: 1px; font-size: 11px; line-height: 14px; }
+/* The next trophy to win. */
+.trophies .next img { filter: grayscale(1) brightness(.6); opacity: .45; }
+.trophies .next span { color: #ddd; background: #55504a; }
 @media only screen and (max-width: 750px) {
   .trophies { --row: 142px; margin: 1em 6px; padding: 10px; }
   .trophies ul { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); }
