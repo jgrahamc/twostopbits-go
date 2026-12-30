@@ -87,18 +87,21 @@ func (s *Site) tagsByCount() ([]string, map[string]int) {
 	return tags, counts
 }
 
+//go:embed taggraph.html
+var tagGraphHTML string
+
 func tagsOp(r *request) {
 	tags, counts := r.tagsByCount()
+	graph, _ := json.Marshal(r.tagGraph(graphTagCount)) // also escapes <, > and &
 	r.layout("tags", "Tags", "tags", func() {
-		r.w("<p>", underlink("graph of the tags", "taggraph"), "</p>")
-		r.w(spacedTable)
+		r.w(`<div id="tags"><div>`, spacedTable)
 		for n, t := range firstN(tags, tagCount) {
 			r.w("<tr>", right(tagLink(t)+" "+itoa(counts[t])), "</tr>")
 			if n%10 == 9 {
 				r.w(spaceRow(30))
 			}
 		}
-		r.w("</table>")
+		r.w("</table></div>", strings.Replace(tagGraphHTML, "DATA", string(graph), 1), "</div>")
 	})
 }
 
@@ -140,14 +143,4 @@ func (s *Site) tagGraph(n int) tagGraph {
 	}
 	slices.SortFunc(g.Links, func(a, b [3]int) int { return slices.Compare(a[:], b[:]) })
 	return g
-}
-
-//go:embed taggraph.html
-var tagGraphPage string
-
-func tagGraphOp(r *request) {
-	b, _ := json.Marshal(r.tagGraph(graphTagCount)) // also escapes <, > and &
-	r.layout("tags", "Tag Graph", "taggraph", func() {
-		r.w(strings.Replace(tagGraphPage, "DATA", string(b), 1))
-	})
 }

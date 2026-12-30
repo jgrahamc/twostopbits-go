@@ -148,8 +148,8 @@ Changed:
 
 Added:
 
-- `/taggraph` shows which tags are used together. A line's thickness is the
-  number of stories with both tags.
+- The tags page has a graph of the tags that are used together. A line's
+  thickness is the number of stories with both tags.
 
 Left out:
 

@@ -42,14 +42,13 @@ func init() { // not an initializer, because some handlers refer to ops
 			l := best(maxListed, r.visible(r.user, r.comments), realScore)
 			r.listPage(l, "best comments", "Best Comments", "bestcomments", false)
 		}},
-		"ask":      {get: askOp},
-		"from":     {get: fromOp},
-		"tag":      {get: tagOp},
-		"notags":   {get: noTagsOp},
-		"year":     {get: yearOp},
-		"search":   {get: searchOp},
-		"tags":     {get: tagsOp},
-		"taggraph": {get: tagGraphOp},
+		"ask":    {get: askOp},
+		"from":   {get: fromOp},
+		"tag":    {get: tagOp},
+		"notags": {get: noTagsOp},
+		"year":   {get: yearOp},
+		"search": {get: searchOp},
+		"tags":   {get: tagsOp},
 
 		// Items
 		"item":    {get: itemOp},

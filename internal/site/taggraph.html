@@ -1,4 +1,11 @@
 <style>
+  /* The list of tags is on the left and the graph on the right, or on top if the screen is narrow. */
+  #tags { display: flex; align-items: flex-start; clear: both; }
+  #tag-graph { flex: 1; min-width: 0; }
+  @media only screen and (max-width: 750px) {
+    #tags { flex-direction: column-reverse; }
+    #tag-graph { width: 100%; margin-bottom: 2em; }
+  }
   #tag-graph svg { display: block; width: 100%; font-family: inherit; }
   #tag-graph line { stroke: #828282; stroke-linecap: round; }
   #tag-graph text { fill: currentColor; text-anchor: middle; dominant-baseline: central; cursor: pointer;
@@ -24,7 +31,9 @@
   const data = DATA;
   const root = document.getElementById('tag-graph'), svg = root.querySelector('svg');
   const range = document.getElementById('tag-range'), info = document.getElementById('tag-info');
-  const width = Math.max(300, svg.clientWidth), height = Math.max(560, Math.min(width * 0.75, 900));
+  // Next to the list of tags the graph is as tall as the list.
+  const list = root.parentElement.firstElementChild.getBoundingClientRect(), top = svg.getBoundingClientRect().top;
+  const width = Math.max(300, svg.clientWidth), height = Math.max(560, Math.min(width * 1.2, list.top < top ? list.bottom - top : 0));
 
   // Small screens get fewer tags, so that they can be read.
   const room = Math.max(20, Math.round(width * height / 7000));

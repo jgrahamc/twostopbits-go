@@ -1051,16 +1051,15 @@ func TestArcLeftovers(t *testing.T) {
 
 func TestTagGraph(t *testing.T) {
 	x := newTester(t, nil)
-	x.contains(x.visitor().get("taggraph"), `{"tags":[],"links":[]}`)
+	x.contains(x.visitor().get("tags"), `{"tags":[],"links":[]}`)
 	a := x.signup("alice")
 	a.story("One", "http://example.com/1", "", "atari games")
 	a.story("Two", "http://example.com/2", "", "games atari z80")
 	a.story("Three", "http://example.com/3", "", "atari")
 	a.story("Dead", "http://example.com/4", "", "atari z80").Dead = true
-	x.contains(x.visitor().get("taggraph"),
+	x.contains(x.visitor().get("tags"),
 		`{"tags":[["atari",3],["games",2],["z80",1]],"links":[[0,1,2],[0,2,1],[1,2,1]]}`)
 	if g := x.site.tagGraph(2); len(g.Tags) != 2 || len(g.Links) != 1 {
 		t.Errorf("graph of two tags is %v", g)
 	}
-	x.contains(x.visitor().get("tags"), `href="taggraph"`)
 }
