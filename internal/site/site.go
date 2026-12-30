@@ -29,7 +29,7 @@ const (
 	siteName  = "Two Stop Bits"
 	siteURL   = "https://twostopbits.com/"
 	siteDesc  = "A retrocomputing news website."
-	sourceURL = "https://github.com/jgrahamc/twostopbits"
+	sourceURL = "https://github.com/jgrahamc/twostopbits-go"
 	siteColor = "b4b4b4" // see topColor
 
 	perPage        = 30  // stories on a page
