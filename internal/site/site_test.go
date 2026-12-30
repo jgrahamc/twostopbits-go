@@ -1075,7 +1075,7 @@ func TestTrophies(t *testing.T) {
 	x.contains(page, "Trophy Case")
 	x.contains(page, "/Z80.png")
 	x.contains(page, `title="Karma above 286"`)
-	x.contains(page, `Next trophy: 386 karma`)
+	x.contains(page, "<span>Next: 386 karma</span>")
 	x.lacks(page, "/486.png")
 	x.site.profiles["alice"].Karma = 68000
 	page = x.visitor().get("user?id=alice")

@@ -49,7 +49,7 @@ func (r *request) trophies(karma int) {
 	r.w("<style>", trophyStyle, `</style><div class="trophies"><h2>Trophy Case</h2><ul>`)
 	for _, b := range badges {
 		if karma < b.karma {
-			r.w(fmt.Sprintf(`<li class="next"><img title="Next trophy: %d karma" alt="%s (not won yet)" src="/%s.png"><span>%d karma</span></li>`, b.karma, b.name, b.name, b.karma))
+			r.w(fmt.Sprintf(`<li class="next"><img title="Next trophy: %d karma" alt="%s (not won yet)" src="/%s.png"><span>Next: %d karma</span></li>`, b.karma, b.name, b.name, b.karma))
 			break
 		}
 		r.w(fmt.Sprintf(`<li><img title="Karma above %d" alt="%s" src="/%s.png"><span>%d karma</span></li>`, b.karma, b.name, b.name, b.karma))
